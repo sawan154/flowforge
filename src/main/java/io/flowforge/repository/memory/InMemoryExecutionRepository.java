@@ -12,8 +12,10 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import org.springframework.context.annotation.Profile;
 
 @Repository
+@Profile("!postgres")
 public class InMemoryExecutionRepository
         implements ExecutionRepository {
 
