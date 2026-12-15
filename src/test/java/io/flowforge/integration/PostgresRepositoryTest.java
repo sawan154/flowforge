@@ -23,6 +23,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 @Testcontainers
@@ -468,4 +477,326 @@ class PostgresRepositoryTest {
 
         assertEquals(0, count);
     }
+    
+    @Test
+    void shouldRollbackExecutionWhenTaskInsertFails() {
+    
+        WorkflowDefinition workflow =
+                new WorkflowDefinition(
+                        UUID.randomUUID().toString(),
+                        "Execution Rollback Test",
+                        List.of(
+                                new TaskDefinition(
+                                        "valid-task",
+                                        "Valid Task",
+                                        "LOG"
+                                ),
+                                new TaskDefinition(
+                                        "invalid-task",
+                                        "Invalid Task",
+                                        "X".repeat(101)
+                                )
+                        )
+                );
+    
+        WorkflowExecution execution =
+                workflowEngine.execute(workflow);
+    
+        assertThrows(
+                DataAccessException.class,
+                () -> executionRepository.save(execution)
+        );
+    
+        Integer workflowCount =
+                jdbcTemplate.queryForObject("""
+                        SELECT COUNT(*)
+                        FROM workflow_executions
+                        WHERE execution_id = ?
+                        """,
+                        Integer.class,
+                        execution.getExecutionId()
+                );
+    
+        Integer taskCount =
+                jdbcTemplate.queryForObject("""
+                        SELECT COUNT(*)
+                        FROM task_executions
+                        WHERE workflow_execution_id = ?
+                        """,
+                        Integer.class,
+                        execution.getExecutionId()
+                );
+    
+        assertEquals(0, workflowCount);
+        assertEquals(0, taskCount);
+    
+        assertTrue(
+                executionRepository
+                        .findById(execution.getExecutionId())
+                        .isEmpty()
+        );
+    }
+
+    @Test
+    void shouldUpdateExecutionWithoutCreatingDuplicates() {
+    
+        WorkflowDefinition workflow = createWorkflow();
+    
+        WorkflowExecution execution =
+                new WorkflowExecution(workflow);
+    
+        executionRepository.save(execution);
+    
+        execution.start();
+    
+        for (TaskExecution task :
+                execution.getTaskExecutions()) {
+    
+            task.start();
+            task.complete("Success");
+        }
+    
+        execution.complete();
+    
+        executionRepository.save(execution);
+        executionRepository.save(execution);
+    
+        Integer workflowCount =
+                jdbcTemplate.queryForObject("""
+                        SELECT COUNT(*)
+                        FROM workflow_executions
+                        WHERE execution_id = ?
+                        """,
+                        Integer.class,
+                        execution.getExecutionId()
+                );
+    
+        Integer taskCount =
+                jdbcTemplate.queryForObject("""
+                        SELECT COUNT(*)
+                        FROM task_executions
+                        WHERE workflow_execution_id = ?
+                        """,
+                        Integer.class,
+                        execution.getExecutionId()
+                );
+    
+        assertEquals(1, workflowCount);
+        assertEquals(2, taskCount);
+    
+        WorkflowExecution restored =
+                executionRepository
+                        .findById(execution.getExecutionId())
+                        .orElseThrow();
+    
+        assertEquals(
+                WorkflowStatus.COMPLETED,
+                restored.getStatus()
+        );
+    
+        for (TaskExecution task :
+                restored.getTaskExecutions()) {
+    
+            assertEquals(
+                    TaskStatus.COMPLETED,
+                    task.getStatus()
+            );
+    
+            assertEquals("Success", task.getResult());
+        }
+    }
+
+    @Test
+    void shouldPreventConcurrentDuplicateWorkflows()
+            throws Exception {
+    
+        WorkflowDefinition workflow = createWorkflow();
+    
+        int threadCount = 10;
+    
+        ExecutorService executor =
+                Executors.newFixedThreadPool(threadCount);
+    
+        CountDownLatch ready =
+                new CountDownLatch(threadCount);
+    
+        CountDownLatch start =
+                new CountDownLatch(1);
+    
+        List<Future<Boolean>> futures =
+                new ArrayList<>();
+    
+        try {
+    
+            for (int i = 0; i < threadCount; i++) {
+    
+                futures.add(executor.submit(() -> {
+    
+                    ready.countDown();
+    
+                    if (!start.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException(
+                                "Start signal timed out"
+                        );
+                    }
+    
+                    return workflowRepository
+                            .saveIfAbsent(workflow);
+                }));
+            }
+    
+            assertTrue(
+                    ready.await(10, TimeUnit.SECONDS)
+            );
+    
+            start.countDown();
+    
+            int successfulCreations = 0;
+    
+            for (Future<Boolean> future : futures) {
+    
+                if (future.get(30, TimeUnit.SECONDS)) {
+                    successfulCreations++;
+                }
+            }
+    
+            assertEquals(1, successfulCreations);
+    
+            Integer workflowCount =
+                    jdbcTemplate.queryForObject("""
+                            SELECT COUNT(*)
+                            FROM workflows
+                            WHERE id = ?
+                            """,
+                            Integer.class,
+                            workflow.id()
+                    );
+    
+            Integer taskCount =
+                    jdbcTemplate.queryForObject("""
+                            SELECT COUNT(*)
+                            FROM workflow_tasks
+                            WHERE workflow_id = ?
+                            """,
+                            Integer.class,
+                            workflow.id()
+                    );
+    
+            assertEquals(1, workflowCount);
+            assertEquals(2, taskCount);
+    
+        } finally {
+    
+            start.countDown();
+    
+            executor.shutdownNow();
+    
+            executor.awaitTermination(
+                    30,
+                    TimeUnit.SECONDS
+            );
+        }
+    }
+    @Test
+    void shouldPreserveExecutionTimestamps() {
+    
+        TaskDefinition taskDefinition =
+                new TaskDefinition(
+                        "timestamp-task",
+                        "Timestamp Task",
+                        "LOG"
+                );
+    
+        WorkflowDefinition workflow =
+                new WorkflowDefinition(
+                        UUID.randomUUID().toString(),
+                        "Timestamp Workflow",
+                        List.of(taskDefinition)
+                );
+    
+        Instant createdAt =
+                Instant.parse(
+                        "2026-01-01T10:00:00.123456Z"
+                ).truncatedTo(ChronoUnit.MICROS);
+    
+        Instant startedAt =
+                createdAt.plusSeconds(1);
+    
+        Instant completedAt =
+                startedAt.plusSeconds(5);
+    
+        TaskExecution task = TaskExecution.restore(
+                UUID.randomUUID(),
+                taskDefinition,
+                createdAt,
+                TaskStatus.COMPLETED,
+                startedAt,
+                completedAt,
+                "Success",
+                null
+        );
+    
+        WorkflowExecution execution =
+                WorkflowExecution.restore(
+                        UUID.randomUUID(),
+                        workflow,
+                        List.of(task),
+                        createdAt,
+                        WorkflowStatus.COMPLETED,
+                        startedAt,
+                        completedAt,
+                        null
+                );
+    
+        executionRepository.save(execution);
+    
+        WorkflowExecution restored =
+                executionRepository
+                        .findById(execution.getExecutionId())
+                        .orElseThrow();
+    
+        assertEquals(
+                createdAt,
+                restored.getCreatedAt()
+        );
+    
+        assertEquals(
+                startedAt,
+                restored.getStartedAt()
+        );
+    
+        assertEquals(
+                completedAt,
+                restored.getCompletedAt()
+        );
+    
+        assertEquals(
+                execution.getDuration(),
+                restored.getDuration()
+        );
+    
+        TaskExecution restoredTask =
+                restored.getTaskExecutions().get(0);
+    
+        assertEquals(
+                createdAt,
+                restoredTask.getCreatedAt()
+        );
+    
+        assertEquals(
+                startedAt,
+                restoredTask.getStartedAt()
+        );
+    
+        assertEquals(
+                completedAt,
+                restoredTask.getCompletedAt()
+        );
+    
+        assertEquals(
+                task.getDuration(),
+                restoredTask.getDuration()
+        );
+    }
+    
 }
