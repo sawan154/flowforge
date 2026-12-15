@@ -1,0 +1,175 @@
+
+package io.flowforge.repository.jdbc;
+
+import io.flowforge.core.model.TaskDefinition;
+import io.flowforge.core.model.WorkflowDefinition;
+import io.flowforge.repository.WorkflowRepository;
+
+import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+@Repository
+@Profile("postgres")
+public class JdbcWorkflowRepository
+        implements WorkflowRepository {
+
+    private final JdbcTemplate jdbcTemplate;
+
+    public JdbcWorkflowRepository(
+            JdbcTemplate jdbcTemplate) {
+
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    @Override
+    @Transactional
+    public boolean saveIfAbsent(
+            WorkflowDefinition workflow) {
+
+        int inserted = jdbcTemplate.update("""
+                INSERT INTO workflows (id, name)
+                VALUES (?, ?)
+                ON CONFLICT (id) DO NOTHING
+                """,
+                workflow.id(),
+                workflow.name()
+        );
+
+        if (inserted == 0) {
+            return false;
+        }
+
+        List<Object[]> batchArguments =
+                new ArrayList<>();
+
+        for (int i = 0; i < workflow.tasks().size(); i++) {
+
+            TaskDefinition task =
+                    workflow.tasks().get(i);
+
+            batchArguments.add(new Object[]{
+                    workflow.id(),
+                    task.id(),
+                    task.name(),
+                    task.type(),
+                    i
+            });
+        }
+
+        jdbcTemplate.batchUpdate("""
+                INSERT INTO workflow_tasks (
+                    workflow_id,
+                    task_id,
+                    name,
+                    type,
+                    position
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                batchArguments
+        );
+
+        return true;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<WorkflowDefinition> findById(
+            String id) {
+
+        List<WorkflowDefinition> workflows =
+                jdbcTemplate.query("""
+                        SELECT id, name
+                        FROM workflows
+                        WHERE id = ?
+                        """,
+                        (rs, rowNum) ->
+                                new WorkflowDefinition(
+                                        rs.getString("id"),
+                                        rs.getString("name"),
+                                        findTasks(
+                                            rs.getString("id")
+                                        )
+                                ),
+                        id
+                );
+
+        return workflows.stream().findFirst();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<WorkflowDefinition> findAll() {
+
+        return jdbcTemplate.query("""
+                SELECT id, name
+                FROM workflows
+                ORDER BY id
+                """,
+                (rs, rowNum) ->
+                        new WorkflowDefinition(
+                                rs.getString("id"),
+                                rs.getString("name"),
+                                findTasks(
+                                    rs.getString("id")
+                                )
+                        )
+        );
+    }
+
+    @Override
+    public boolean existsById(String id) {
+
+        Boolean exists = jdbcTemplate.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM workflows
+                    WHERE id = ?
+                )
+                """,
+                Boolean.class,
+                id
+        );
+
+        return Boolean.TRUE.equals(exists);
+    }
+
+    @Override
+    @Transactional
+    public boolean deleteById(String id) {
+
+        int deleted = jdbcTemplate.update("""
+                DELETE FROM workflows
+                WHERE id = ?
+                """,
+                id
+        );
+
+        return deleted > 0;
+    }
+
+    private List<TaskDefinition> findTasks(
+            String workflowId) {
+
+        return jdbcTemplate.query("""
+                SELECT task_id, name, type
+                FROM workflow_tasks
+                WHERE workflow_id = ?
+                ORDER BY position
+                """,
+                (rs, rowNum) ->
+                        new TaskDefinition(
+                                rs.getString("task_id"),
+                                rs.getString("name"),
+                                rs.getString("type")
+                        ),
+                workflowId
+        );
+    }
+}
