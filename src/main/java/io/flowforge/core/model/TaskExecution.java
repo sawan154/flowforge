@@ -15,72 +15,124 @@ public final class TaskExecution {
     private TaskStatus status;
     private Instant startedAt;
     private Instant completedAt;
-
     private Object result;
     private String errorMessage;
 
     public TaskExecution(TaskDefinition definition) {
+        this(
+                UUID.randomUUID(),
+                definition,
+                Instant.now(),
+                TaskStatus.PENDING,
+                null,
+                null,
+                null,
+                null
+        );
+    }
 
-        this.executionId = UUID.randomUUID();
-        this.definition = Objects.requireNonNull(definition);
-        this.createdAt = Instant.now();
-        this.status = TaskStatus.PENDING;
+    private TaskExecution(
+            UUID executionId,
+            TaskDefinition definition,
+            Instant createdAt,
+            TaskStatus status,
+            Instant startedAt,
+            Instant completedAt,
+            Object result,
+            String errorMessage) {
+
+        this.executionId =
+                Objects.requireNonNull(executionId);
+
+        this.definition =
+                Objects.requireNonNull(definition);
+
+        this.createdAt =
+                Objects.requireNonNull(createdAt);
+
+        this.status =
+                Objects.requireNonNull(status);
+
+        this.startedAt = startedAt;
+        this.completedAt = completedAt;
+        this.result = result;
+        this.errorMessage = errorMessage;
+    }
+
+    public static TaskExecution restore(
+            UUID executionId,
+            TaskDefinition definition,
+            Instant createdAt,
+            TaskStatus status,
+            Instant startedAt,
+            Instant completedAt,
+            Object result,
+            String errorMessage) {
+
+        return new TaskExecution(
+                executionId,
+                definition,
+                createdAt,
+                status,
+                startedAt,
+                completedAt,
+                result,
+                errorMessage
+        );
     }
 
     public void start() {
-
         requireStatus(TaskStatus.PENDING);
 
-        this.startedAt = Instant.now();
-        this.status = TaskStatus.RUNNING;
+        startedAt = Instant.now();
+        status = TaskStatus.RUNNING;
     }
 
     public void complete(Object result) {
-
         requireStatus(TaskStatus.RUNNING);
 
         this.result = result;
-        this.completedAt = Instant.now();
-        this.status = TaskStatus.COMPLETED;
+        completedAt = Instant.now();
+        status = TaskStatus.COMPLETED;
     }
 
     public void fail(String errorMessage) {
-
         requireStatus(TaskStatus.RUNNING);
 
-        this.errorMessage = Objects.requireNonNull(errorMessage);
-        this.completedAt = Instant.now();
-        this.status = TaskStatus.FAILED;
+        this.errorMessage =
+                Objects.requireNonNull(errorMessage);
+
+        completedAt = Instant.now();
+        status = TaskStatus.FAILED;
     }
 
     public void skip() {
-
         requireStatus(TaskStatus.PENDING);
 
-        this.completedAt = Instant.now();
-        this.status = TaskStatus.SKIPPED;
+        completedAt = Instant.now();
+        status = TaskStatus.SKIPPED;
     }
 
     private void requireStatus(TaskStatus expected) {
-
         if (status != expected) {
             throw new IllegalStateException(
                     "Expected status " + expected
-                    + " but found " + status);
+                            + " but found " + status
+            );
         }
     }
 
     public Duration getDuration() {
-
         if (startedAt == null) {
             return Duration.ZERO;
         }
 
-        Instant end = completedAt != null
-                ? completedAt
-                : Instant.now();
-
-        return Duration.between(startedAt, end);
+        return Duration.between(
+                startedAt,
+                completedAt == null
+                        ? Instant.now()
+                        : completedAt
+        );
     }
 
     public UUID getExecutionId() {

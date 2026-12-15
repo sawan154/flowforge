@@ -19,68 +19,154 @@ public final class WorkflowExecution {
     private Instant completedAt;
     private String errorMessage;
 
-    public WorkflowExecution(WorkflowDefinition definition) {
+    public WorkflowExecution(
+            WorkflowDefinition definition) {
 
-        this.executionId = UUID.randomUUID();
-        this.definition = Objects.requireNonNull(definition);
-        this.createdAt = Instant.now();
-        this.status = WorkflowStatus.PENDING;
+        this(
+                UUID.randomUUID(),
+                definition,
+                definition.tasks()
+                        .stream()
+                        .map(TaskExecution::new)
+                        .toList(),
+                Instant.now(),
+                WorkflowStatus.PENDING,
+                null,
+                null,
+                null
+        );
+    }
 
-        this.taskExecutions = definition.tasks()
-                .stream()
-                .map(TaskExecution::new)
-                .toList();
+    private WorkflowExecution(
+            UUID executionId,
+            WorkflowDefinition definition,
+            List<TaskExecution> taskExecutions,
+            Instant createdAt,
+            WorkflowStatus status,
+            Instant startedAt,
+            Instant completedAt,
+            String errorMessage) {
+
+        this.executionId =
+                Objects.requireNonNull(executionId);
+
+        this.definition =
+                Objects.requireNonNull(definition);
+
+        this.taskExecutions =
+                List.copyOf(taskExecutions);
+
+        this.createdAt =
+                Objects.requireNonNull(createdAt);
+
+        this.status =
+                Objects.requireNonNull(status);
+
+        this.startedAt = startedAt;
+        this.completedAt = completedAt;
+        this.errorMessage = errorMessage;
+
+        validateTaskExecutions();
+    }
+
+    public static WorkflowExecution restore(
+            UUID executionId,
+            WorkflowDefinition definition,
+            List<TaskExecution> taskExecutions,
+            Instant createdAt,
+            WorkflowStatus status,
+            Instant startedAt,
+            Instant completedAt,
+            String errorMessage) {
+
+        return new WorkflowExecution(
+                executionId,
+                definition,
+                taskExecutions,
+                createdAt,
+                status,
+                startedAt,
+                completedAt,
+                errorMessage
+        );
+    }
+
+    private void validateTaskExecutions() {
+
+        if (definition.tasks().size()
+                != taskExecutions.size()) {
+
+            throw new IllegalArgumentException(
+                    "Task execution count does not "
+                            + "match workflow definition"
+            );
+        }
+
+        for (int i = 0; i < taskExecutions.size(); i++) {
+
+            if (!definition.tasks().get(i).equals(
+                    taskExecutions.get(i).getDefinition())) {
+
+                throw new IllegalArgumentException(
+                        "Task execution does not match "
+                                + "workflow definition at position "
+                                + i
+                );
+            }
+        }
     }
 
     public void start() {
-
         requireStatus(WorkflowStatus.PENDING);
 
-        this.startedAt = Instant.now();
-        this.status = WorkflowStatus.RUNNING;
+        startedAt = Instant.now();
+        status = WorkflowStatus.RUNNING;
     }
 
     public void complete() {
-
         requireStatus(WorkflowStatus.RUNNING);
 
-        boolean allCompleted = taskExecutions.stream()
-                .allMatch(task ->
-                        task.getStatus() == TaskStatus.COMPLETED);
+        boolean allCompleted =
+                taskExecutions.stream()
+                        .allMatch(task ->
+                                task.getStatus()
+                                        == TaskStatus.COMPLETED);
 
         if (!allCompleted) {
             throw new IllegalStateException(
-                    "Cannot complete workflow with unfinished tasks");
+                    "Not all tasks are completed"
+            );
         }
 
-        this.completedAt = Instant.now();
-        this.status = WorkflowStatus.COMPLETED;
+        completedAt = Instant.now();
+        status = WorkflowStatus.COMPLETED;
     }
 
     public void fail(String errorMessage) {
-
         requireStatus(WorkflowStatus.RUNNING);
 
-        String message = Objects.requireNonNull(errorMessage);
+        Objects.requireNonNull(errorMessage);
 
-        boolean hasRunningTasks = taskExecutions.stream()
-                .anyMatch(task ->
-                        task.getStatus() == TaskStatus.RUNNING);
+        boolean hasRunningTasks =
+                taskExecutions.stream()
+                        .anyMatch(task ->
+                                task.getStatus()
+                                        == TaskStatus.RUNNING);
 
         if (hasRunningTasks) {
             throw new IllegalStateException(
-                    "Running tasks must be resolved first");
+                    "Cannot fail workflow with running tasks"
+            );
         }
 
-        for (TaskExecution task : taskExecutions) {
-            if (task.getStatus() == TaskStatus.PENDING) {
-                task.skip();
-            }
-        }
+        taskExecutions.stream()
+                .filter(task ->
+                        task.getStatus() == TaskStatus.PENDING)
+                .forEach(TaskExecution::skip);
 
-        this.errorMessage = message;
-        this.completedAt = Instant.now();
-        this.status = WorkflowStatus.FAILED;
+        this.errorMessage = errorMessage;
+        completedAt = Instant.now();
+        status = WorkflowStatus.FAILED;
     }
 
     private void requireStatus(WorkflowStatus expected) {
@@ -88,7 +174,8 @@ public final class WorkflowExecution {
         if (status != expected) {
             throw new IllegalStateException(
                     "Expected status " + expected
-                    + " but found " + status);
+                            + " but found " + status
+            );
         }
     }
 
@@ -98,11 +185,12 @@ public final class WorkflowExecution {
             return Duration.ZERO;
         }
 
-        Instant end = completedAt != null
-                ? completedAt
-                : Instant.now();
-
-        return Duration.between(startedAt, end);
+        return Duration.between(
+                startedAt,
+                completedAt == null
+                        ? Instant.now()
+                        : completedAt
+        );
     }
 
     public UUID getExecutionId() {
@@ -137,4 +225,3 @@ public final class WorkflowExecution {
         return errorMessage;
     }
 }
-
