@@ -19,9 +19,7 @@
     <version>0.0.1-SNAPSHOT</version>
 
     <name>FlowForge</name>
-    <description>
-        Distributed fault-tolerant workflow execution engine
-    </description>
+    <description>Distributed fault-tolerant workflow execution engine</description>
 
     <properties>
         <java.version>21</java.version>
@@ -29,22 +27,47 @@
 
     <dependencies>
 
-        <!-- REST APIs and embedded HTTP server -->
+        <!-- REST API -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
 
-        <!-- Application health and monitoring -->
+        <!-- Application monitoring -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
 
-        <!-- Request and model validation -->
+        <!-- Request validation -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- Spring JDBC and HikariCP -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+
+        <!-- PostgreSQL JDBC driver -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- Flyway migrations -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
+
+        <!-- Flyway PostgreSQL support -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
 
         <!-- Automated testing -->
@@ -59,9 +82,13 @@
     <build>
         <plugins>
             <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-            </plugin>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-maven-plugin</artifactId>
+
+    <configuration>
+        <jvmArguments>-Duser.timezone=UTC</jvmArguments>
+    </configuration>
+</plugin>
         </plugins>
     </build>
 

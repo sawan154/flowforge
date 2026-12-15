@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
 @Repository
-public final class InMemoryExecutionRepository
+public class InMemoryExecutionRepository
         implements ExecutionRepository {
 
     private final ConcurrentMap<UUID, WorkflowExecution> storage =

@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
 @Repository
-public final class InMemoryWorkflowRepository
+public class InMemoryWorkflowRepository
         implements WorkflowRepository {
 
     private final ConcurrentMap<String, WorkflowDefinition> storage =
