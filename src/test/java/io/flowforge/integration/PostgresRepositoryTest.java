@@ -1,10 +1,10 @@
-
 package io.flowforge.integration;
 
 import io.flowforge.core.model.*;
 import io.flowforge.repository.WorkflowRepository;
 import io.flowforge.repository.ExecutionRepository;
 import io.flowforge.core.engine.WorkflowEngine;
+import io.flowforge.service.WorkflowService;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,8 +40,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class PostgresRepositoryTest {
 
     @Container
-    static final PostgreSQLContainer postgres =
-            new PostgreSQLContainer("postgres:17")
+    static final PostgreSQLContainer postgres
+            = new PostgreSQLContainer("postgres:17")
                     .withDatabaseName("flowforge_test")
                     .withUsername("test")
                     .withPassword("test");
@@ -78,6 +78,9 @@ class PostgresRepositoryTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private WorkflowService workflowService;
+
     private WorkflowDefinition createWorkflow() {
 
         return new WorkflowDefinition(
@@ -100,270 +103,270 @@ class PostgresRepositoryTest {
 
     private WorkflowDefinition createDagWorkflow() {
 
-    return new WorkflowDefinition(
-            UUID.randomUUID().toString(),
-            "Persistent DAG Workflow",
-            List.of(
-                    new TaskDefinition(
-                            "A", "Validate", "LOG"
-                    ),
-                    new TaskDefinition(
-                            "B", "Payment", "LOG",
-                            List.of("A")
-                    ),
-                    new TaskDefinition(
-                            "C", "Inventory", "LOG",
-                            List.of("A")
-                    ),
-                    new TaskDefinition(
-                            "D", "Shipment", "LOG",
-                            List.of("B", "C")
-                    )
-            )
-    );
-}
+        return new WorkflowDefinition(
+                UUID.randomUUID().toString(),
+                "Persistent DAG Workflow",
+                List.of(
+                        new TaskDefinition(
+                                "A", "Validate", "LOG"
+                        ),
+                        new TaskDefinition(
+                                "B", "Payment", "LOG",
+                                List.of("A")
+                        ),
+                        new TaskDefinition(
+                                "C", "Inventory", "LOG",
+                                List.of("A")
+                        ),
+                        new TaskDefinition(
+                                "D", "Shipment", "LOG",
+                                List.of("B", "C")
+                        )
+                )
+        );
+    }
 
-@Test
-void shouldApplyDependencyMigration() {
+    @Test
+    void shouldApplyDependencyMigration() {
 
-    Integer count = jdbcTemplate.queryForObject("""
+        Integer count = jdbcTemplate.queryForObject("""
             SELECT COUNT(*)
             FROM flyway_schema_history
             WHERE version = '2'
             AND success = true
             """,
-            Integer.class
-    );
+                Integer.class
+        );
 
-    assertEquals(1, count);
-}
+        assertEquals(1, count);
+    }
 
-@Test
-void shouldPersistDagDependencies() {
+    @Test
+    void shouldPersistDagDependencies() {
 
-    WorkflowDefinition workflow =
-            createDagWorkflow();
+        WorkflowDefinition workflow
+                = createDagWorkflow();
 
-    workflowRepository.saveIfAbsent(workflow);
+        workflowRepository.saveIfAbsent(workflow);
 
-    WorkflowDefinition restored =
-            workflowRepository.findById(workflow.id())
-                    .orElseThrow();
+        WorkflowDefinition restored
+                = workflowRepository.findById(workflow.id())
+                        .orElseThrow();
 
-    assertEquals(workflow, restored);
+        assertEquals(workflow, restored);
 
-    assertEquals(
-            List.of("B", "C"),
-            restored.tasks().get(3).dependencies()
-    );
-}
+        assertEquals(
+                List.of("B", "C"),
+                restored.tasks().get(3).dependencies()
+        );
+    }
 
-@Test
-void shouldStoreCorrectNumberOfEdges() {
+    @Test
+    void shouldStoreCorrectNumberOfEdges() {
 
-    WorkflowDefinition workflow =
-            createDagWorkflow();
+        WorkflowDefinition workflow
+                = createDagWorkflow();
 
-    workflowRepository.saveIfAbsent(workflow);
+        workflowRepository.saveIfAbsent(workflow);
 
-    Integer count = jdbcTemplate.queryForObject("""
+        Integer count = jdbcTemplate.queryForObject("""
             SELECT COUNT(*)
             FROM workflow_task_dependencies
             WHERE workflow_id = ?
             """,
-            Integer.class,
-            workflow.id()
-    );
+                Integer.class,
+                workflow.id()
+        );
 
-    assertEquals(4, count);
-}
+        assertEquals(4, count);
+    }
 
-@Test
-void shouldPreserveDependencyOrder() {
+    @Test
+    void shouldPreserveDependencyOrder() {
 
-    WorkflowDefinition workflow =
-            new WorkflowDefinition(
-                    UUID.randomUUID().toString(),
-                    "Dependency Order Test",
-                    List.of(
-                            new TaskDefinition(
-                                    "A", "First", "LOG"
-                            ),
-                            new TaskDefinition(
-                                    "B", "Second", "LOG"
-                            ),
-                            new TaskDefinition(
-                                    "C", "Third", "LOG",
-                                    List.of("B", "A")
-                            )
-                    )
-            );
+        WorkflowDefinition workflow
+                = new WorkflowDefinition(
+                        UUID.randomUUID().toString(),
+                        "Dependency Order Test",
+                        List.of(
+                                new TaskDefinition(
+                                        "A", "First", "LOG"
+                                ),
+                                new TaskDefinition(
+                                        "B", "Second", "LOG"
+                                ),
+                                new TaskDefinition(
+                                        "C", "Third", "LOG",
+                                        List.of("B", "A")
+                                )
+                        )
+                );
 
-    workflowRepository.saveIfAbsent(workflow);
+        workflowRepository.saveIfAbsent(workflow);
 
-    WorkflowDefinition restored =
-            workflowRepository.findById(workflow.id())
-                    .orElseThrow();
+        WorkflowDefinition restored
+                = workflowRepository.findById(workflow.id())
+                        .orElseThrow();
 
-    assertEquals(
-            List.of("B", "A"),
-            restored.tasks().get(2).dependencies()
-    );
-}
+        assertEquals(
+                List.of("B", "A"),
+                restored.tasks().get(2).dependencies()
+        );
+    }
 
-@Test
-void shouldPersistDagExecutionSnapshot() {
+    @Test
+    void shouldPersistDagExecutionSnapshot() {
 
-    WorkflowDefinition workflow =
-            createDagWorkflow();
+        WorkflowDefinition workflow
+                = createDagWorkflow();
 
-    WorkflowExecution execution =
-            workflowEngine.execute(workflow);
+        WorkflowExecution execution
+                = workflowEngine.execute(workflow);
 
-    executionRepository.save(execution);
+        executionRepository.save(execution);
 
-    WorkflowExecution restored =
-            executionRepository.findById(
-                    execution.getExecutionId()
-            ).orElseThrow();
+        WorkflowExecution restored
+                = executionRepository.findById(
+                        execution.getExecutionId()
+                ).orElseThrow();
 
-    assertEquals(
-            workflow,
-            restored.getDefinition()
-    );
+        assertEquals(
+                workflow,
+                restored.getDefinition()
+        );
 
-    assertEquals(
-            WorkflowStatus.COMPLETED,
-            restored.getStatus()
-    );
-}
+        assertEquals(
+                WorkflowStatus.COMPLETED,
+                restored.getStatus()
+        );
+    }
 
-@Test
-void shouldPreserveDagHistoryAfterDeletion() {
+    @Test
+    void shouldPreserveDagHistoryAfterDeletion() {
 
-    WorkflowDefinition workflow =
-            createDagWorkflow();
+        WorkflowDefinition workflow
+                = createDagWorkflow();
 
-    workflowRepository.saveIfAbsent(workflow);
+        workflowRepository.saveIfAbsent(workflow);
 
-    WorkflowExecution execution =
-            workflowEngine.execute(workflow);
+        WorkflowExecution execution
+                = workflowEngine.execute(workflow);
 
-    executionRepository.save(execution);
+        executionRepository.save(execution);
 
-    workflowRepository.deleteById(workflow.id());
+        workflowRepository.deleteById(workflow.id());
 
-    WorkflowExecution restored =
-            executionRepository.findById(
-                    execution.getExecutionId()
-            ).orElseThrow();
+        WorkflowExecution restored
+                = executionRepository.findById(
+                        execution.getExecutionId()
+                ).orElseThrow();
 
-    assertEquals(
-            workflow,
-            restored.getDefinition()
-    );
+        assertEquals(
+                workflow,
+                restored.getDefinition()
+        );
 
-    assertEquals(
-            List.of("B", "C"),
-            restored.getDefinition()
-                    .tasks().get(3).dependencies()
-    );
-}
+        assertEquals(
+                List.of("B", "C"),
+                restored.getDefinition()
+                        .tasks().get(3).dependencies()
+        );
+    }
 
-@Test
-void shouldDeleteWorkflowDependenciesAutomatically() {
+    @Test
+    void shouldDeleteWorkflowDependenciesAutomatically() {
 
-    WorkflowDefinition workflow =
-            createDagWorkflow();
+        WorkflowDefinition workflow
+                = createDagWorkflow();
 
-    workflowRepository.saveIfAbsent(workflow);
-    workflowRepository.deleteById(workflow.id());
+        workflowRepository.saveIfAbsent(workflow);
+        workflowRepository.deleteById(workflow.id());
 
-    Integer count = jdbcTemplate.queryForObject("""
+        Integer count = jdbcTemplate.queryForObject("""
             SELECT COUNT(*)
             FROM workflow_task_dependencies
             WHERE workflow_id = ?
             """,
-            Integer.class,
-            workflow.id()
-    );
+                Integer.class,
+                workflow.id()
+        );
 
-    assertEquals(0, count);
-}
+        assertEquals(0, count);
+    }
 
-@Test
-void shouldPreventDuplicateExecutionDependencies() {
+    @Test
+    void shouldPreventDuplicateExecutionDependencies() {
 
-    WorkflowDefinition workflow =
-            createDagWorkflow();
+        WorkflowDefinition workflow
+                = createDagWorkflow();
 
-    WorkflowExecution execution =
-            workflowEngine.execute(workflow);
+        WorkflowExecution execution
+                = workflowEngine.execute(workflow);
 
-    executionRepository.save(execution);
-    executionRepository.save(execution);
-    executionRepository.save(execution);
+        executionRepository.save(execution);
+        executionRepository.save(execution);
+        executionRepository.save(execution);
 
-    Integer count = jdbcTemplate.queryForObject("""
+        Integer count = jdbcTemplate.queryForObject("""
             SELECT COUNT(*)
             FROM task_execution_dependencies
             WHERE workflow_execution_id = ?
             """,
-            Integer.class,
-            execution.getExecutionId()
-    );
+                Integer.class,
+                execution.getExecutionId()
+        );
 
-    assertEquals(4, count);
-}
+        assertEquals(4, count);
+    }
 
-@Test
-void shouldRollbackInvalidDependencyInsertion() {
+    @Test
+    void shouldRollbackInvalidDependencyInsertion() {
 
-    WorkflowDefinition workflow =
-            new WorkflowDefinition(
-                    UUID.randomUUID().toString(),
-                    "Invalid Dependency",
-                    List.of(
-                            new TaskDefinition(
-                                    "A",
-                                    "Task A",
-                                    "LOG",
-                                    List.of("UNKNOWN")
-                            )
-                    )
-            );
+        WorkflowDefinition workflow
+                = new WorkflowDefinition(
+                        UUID.randomUUID().toString(),
+                        "Invalid Dependency",
+                        List.of(
+                                new TaskDefinition(
+                                        "A",
+                                        "Task A",
+                                        "LOG",
+                                        List.of("UNKNOWN")
+                                )
+                        )
+                );
 
-    assertThrows(
-            DataAccessException.class,
-            () -> workflowRepository.saveIfAbsent(workflow)
-    );
+        assertThrows(
+                DataAccessException.class,
+                () -> workflowRepository.saveIfAbsent(workflow)
+        );
 
-    assertFalse(
-            workflowRepository.existsById(workflow.id())
-    );
-}
+        assertFalse(
+                workflowRepository.existsById(workflow.id())
+        );
+    }
 
-@Test
-void shouldPreserveLegacyWorkflowCompatibility() {
+    @Test
+    void shouldPreserveLegacyWorkflowCompatibility() {
 
-    WorkflowDefinition workflow =
-            createWorkflow();
+        WorkflowDefinition workflow
+                = createWorkflow();
 
-    workflowRepository.saveIfAbsent(workflow);
+        workflowRepository.saveIfAbsent(workflow);
 
-    WorkflowDefinition restored =
-            workflowRepository.findById(workflow.id())
-                    .orElseThrow();
+        WorkflowDefinition restored
+                = workflowRepository.findById(workflow.id())
+                        .orElseThrow();
 
-    assertEquals(workflow, restored);
+        assertEquals(workflow, restored);
 
-    assertTrue(
-            restored.tasks()
-                    .stream()
-                    .allMatch(task ->
-                            task.dependencies().isEmpty())
-    );
-}
+        assertTrue(
+                restored.tasks()
+                        .stream()
+                        .allMatch(task
+                                -> task.dependencies().isEmpty())
+        );
+    }
 
     @Test
     void shouldConnectToPostgres() {
@@ -400,8 +403,8 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                 workflowRepository.saveIfAbsent(workflow)
         );
 
-        WorkflowDefinition restored =
-                workflowRepository
+        WorkflowDefinition restored
+                = workflowRepository
                         .findById(workflow.id())
                         .orElseThrow();
 
@@ -429,8 +432,8 @@ void shouldPreserveLegacyWorkflowCompatibility() {
 
         workflowRepository.saveIfAbsent(workflow);
 
-        WorkflowDefinition restored =
-                workflowRepository
+        WorkflowDefinition restored
+                = workflowRepository
                         .findById(workflow.id())
                         .orElseThrow();
 
@@ -462,8 +465,8 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                         .isEmpty()
         );
 
-        Integer remainingTasks =
-                jdbcTemplate.queryForObject("""
+        Integer remainingTasks
+                = jdbcTemplate.queryForObject("""
                         SELECT COUNT(*)
                         FROM workflow_tasks
                         WHERE workflow_id = ?
@@ -482,13 +485,13 @@ void shouldPreserveLegacyWorkflowCompatibility() {
 
         workflowRepository.saveIfAbsent(workflow);
 
-        WorkflowExecution execution =
-                workflowEngine.execute(workflow);
+        WorkflowExecution execution
+                = workflowEngine.execute(workflow);
 
         executionRepository.save(execution);
 
-        WorkflowExecution restored =
-                executionRepository
+        WorkflowExecution restored
+                = executionRepository
                         .findById(execution.getExecutionId())
                         .orElseThrow();
 
@@ -514,11 +517,11 @@ void shouldPreserveLegacyWorkflowCompatibility() {
 
         for (int i = 0; i < 2; i++) {
 
-            TaskExecution original =
-                    execution.getTaskExecutions().get(i);
+            TaskExecution original
+                    = execution.getTaskExecutions().get(i);
 
-            TaskExecution saved =
-                    restored.getTaskExecutions().get(i);
+            TaskExecution saved
+                    = restored.getTaskExecutions().get(i);
 
             assertEquals(
                     original.getExecutionId(),
@@ -540,8 +543,8 @@ void shouldPreserveLegacyWorkflowCompatibility() {
     @Test
     void shouldPersistFailedExecution() {
 
-        WorkflowDefinition workflow =
-                new WorkflowDefinition(
+        WorkflowDefinition workflow
+                = new WorkflowDefinition(
                         UUID.randomUUID().toString(),
                         "Failing Workflow",
                         List.of(
@@ -558,13 +561,13 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                         )
                 );
 
-        WorkflowExecution execution =
-                workflowEngine.execute(workflow);
+        WorkflowExecution execution
+                = workflowEngine.execute(workflow);
 
         executionRepository.save(execution);
 
-        WorkflowExecution restored =
-                executionRepository
+        WorkflowExecution restored
+                = executionRepository
                         .findById(execution.getExecutionId())
                         .orElseThrow();
 
@@ -595,8 +598,8 @@ void shouldPreserveLegacyWorkflowCompatibility() {
 
         workflowRepository.saveIfAbsent(workflow);
 
-        WorkflowExecution execution =
-                workflowEngine.execute(workflow);
+        WorkflowExecution execution
+                = workflowEngine.execute(workflow);
 
         executionRepository.save(execution);
 
@@ -608,8 +611,8 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                         .isEmpty()
         );
 
-        WorkflowExecution restored =
-                executionRepository
+        WorkflowExecution restored
+                = executionRepository
                         .findById(execution.getExecutionId())
                         .orElseThrow();
 
@@ -629,17 +632,17 @@ void shouldPreserveLegacyWorkflowCompatibility() {
 
         WorkflowDefinition workflow = createWorkflow();
 
-        WorkflowExecution first =
-                workflowEngine.execute(workflow);
+        WorkflowExecution first
+                = workflowEngine.execute(workflow);
 
-        WorkflowExecution second =
-                workflowEngine.execute(workflow);
+        WorkflowExecution second
+                = workflowEngine.execute(workflow);
 
         executionRepository.save(first);
         executionRepository.save(second);
 
-        List<WorkflowExecution> history =
-                executionRepository
+        List<WorkflowExecution> history
+                = executionRepository
                         .findByWorkflowId(workflow.id());
 
         assertEquals(2, history.size());
@@ -658,8 +661,8 @@ void shouldPreserveLegacyWorkflowCompatibility() {
     @Test
     void shouldStoreStructuredJsonResult() {
 
-        WorkflowDefinition workflow =
-                new WorkflowDefinition(
+        WorkflowDefinition workflow
+                = new WorkflowDefinition(
                         UUID.randomUUID().toString(),
                         "JSON Workflow",
                         List.of(
@@ -671,13 +674,13 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                         )
                 );
 
-        WorkflowExecution execution =
-                new WorkflowExecution(workflow);
+        WorkflowExecution execution
+                = new WorkflowExecution(workflow);
 
         execution.start();
 
-        TaskExecution task =
-                execution.getTaskExecutions().get(0);
+        TaskExecution task
+                = execution.getTaskExecutions().get(0);
 
         Map<String, Object> result = Map.of(
                 "status", 200,
@@ -691,8 +694,8 @@ void shouldPreserveLegacyWorkflowCompatibility() {
 
         executionRepository.save(execution);
 
-        WorkflowExecution restored =
-                executionRepository
+        WorkflowExecution restored
+                = executionRepository
                         .findById(execution.getExecutionId())
                         .orElseThrow();
 
@@ -706,8 +709,8 @@ void shouldPreserveLegacyWorkflowCompatibility() {
     @Test
     void shouldRollbackWorkflowWhenTaskInsertFails() {
 
-        WorkflowDefinition workflow =
-                new WorkflowDefinition(
+        WorkflowDefinition workflow
+                = new WorkflowDefinition(
                         UUID.randomUUID().toString(),
                         "Rollback Test",
                         List.of(
@@ -744,12 +747,12 @@ void shouldPreserveLegacyWorkflowCompatibility() {
 
         assertEquals(0, count);
     }
-    
+
     @Test
     void shouldRollbackExecutionWhenTaskInsertFails() {
-    
-        WorkflowDefinition workflow =
-                new WorkflowDefinition(
+
+        WorkflowDefinition workflow
+                = new WorkflowDefinition(
                         UUID.randomUUID().toString(),
                         "Execution Rollback Test",
                         List.of(
@@ -765,17 +768,17 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                                 )
                         )
                 );
-    
-        WorkflowExecution execution =
-                workflowEngine.execute(workflow);
-    
+
+        WorkflowExecution execution
+                = workflowEngine.execute(workflow);
+
         assertThrows(
                 DataAccessException.class,
                 () -> executionRepository.save(execution)
         );
-    
-        Integer workflowCount =
-                jdbcTemplate.queryForObject("""
+
+        Integer workflowCount
+                = jdbcTemplate.queryForObject("""
                         SELECT COUNT(*)
                         FROM workflow_executions
                         WHERE execution_id = ?
@@ -783,9 +786,9 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                         Integer.class,
                         execution.getExecutionId()
                 );
-    
-        Integer taskCount =
-                jdbcTemplate.queryForObject("""
+
+        Integer taskCount
+                = jdbcTemplate.queryForObject("""
                         SELECT COUNT(*)
                         FROM task_executions
                         WHERE workflow_execution_id = ?
@@ -793,10 +796,10 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                         Integer.class,
                         execution.getExecutionId()
                 );
-    
+
         assertEquals(0, workflowCount);
         assertEquals(0, taskCount);
-    
+
         assertTrue(
                 executionRepository
                         .findById(execution.getExecutionId())
@@ -806,30 +809,30 @@ void shouldPreserveLegacyWorkflowCompatibility() {
 
     @Test
     void shouldUpdateExecutionWithoutCreatingDuplicates() {
-    
+
         WorkflowDefinition workflow = createWorkflow();
-    
-        WorkflowExecution execution =
-                new WorkflowExecution(workflow);
-    
+
+        WorkflowExecution execution
+                = new WorkflowExecution(workflow);
+
         executionRepository.save(execution);
-    
+
         execution.start();
-    
-        for (TaskExecution task :
-                execution.getTaskExecutions()) {
-    
+
+        for (TaskExecution task
+                : execution.getTaskExecutions()) {
+
             task.start();
             task.complete("Success");
         }
-    
+
         execution.complete();
-    
+
         executionRepository.save(execution);
         executionRepository.save(execution);
-    
-        Integer workflowCount =
-                jdbcTemplate.queryForObject("""
+
+        Integer workflowCount
+                = jdbcTemplate.queryForObject("""
                         SELECT COUNT(*)
                         FROM workflow_executions
                         WHERE execution_id = ?
@@ -837,9 +840,9 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                         Integer.class,
                         execution.getExecutionId()
                 );
-    
-        Integer taskCount =
-                jdbcTemplate.queryForObject("""
+
+        Integer taskCount
+                = jdbcTemplate.queryForObject("""
                         SELECT COUNT(*)
                         FROM task_executions
                         WHERE workflow_execution_id = ?
@@ -847,28 +850,28 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                         Integer.class,
                         execution.getExecutionId()
                 );
-    
+
         assertEquals(1, workflowCount);
         assertEquals(2, taskCount);
-    
-        WorkflowExecution restored =
-                executionRepository
+
+        WorkflowExecution restored
+                = executionRepository
                         .findById(execution.getExecutionId())
                         .orElseThrow();
-    
+
         assertEquals(
                 WorkflowStatus.COMPLETED,
                 restored.getStatus()
         );
-    
-        for (TaskExecution task :
-                restored.getTaskExecutions()) {
-    
+
+        for (TaskExecution task
+                : restored.getTaskExecutions()) {
+
             assertEquals(
                     TaskStatus.COMPLETED,
                     task.getStatus()
             );
-    
+
             assertEquals("Success", task.getResult());
         }
     }
@@ -876,61 +879,61 @@ void shouldPreserveLegacyWorkflowCompatibility() {
     @Test
     void shouldPreventConcurrentDuplicateWorkflows()
             throws Exception {
-    
+
         WorkflowDefinition workflow = createWorkflow();
-    
+
         int threadCount = 10;
-    
-        ExecutorService executor =
-                Executors.newFixedThreadPool(threadCount);
-    
-        CountDownLatch ready =
-                new CountDownLatch(threadCount);
-    
-        CountDownLatch start =
-                new CountDownLatch(1);
-    
-        List<Future<Boolean>> futures =
-                new ArrayList<>();
-    
+
+        ExecutorService executor
+                = Executors.newFixedThreadPool(threadCount);
+
+        CountDownLatch ready
+                = new CountDownLatch(threadCount);
+
+        CountDownLatch start
+                = new CountDownLatch(1);
+
+        List<Future<Boolean>> futures
+                = new ArrayList<>();
+
         try {
-    
+
             for (int i = 0; i < threadCount; i++) {
-    
+
                 futures.add(executor.submit(() -> {
-    
+
                     ready.countDown();
-    
+
                     if (!start.await(10, TimeUnit.SECONDS)) {
                         throw new IllegalStateException(
                                 "Start signal timed out"
                         );
                     }
-    
+
                     return workflowRepository
                             .saveIfAbsent(workflow);
                 }));
             }
-    
+
             assertTrue(
                     ready.await(10, TimeUnit.SECONDS)
             );
-    
+
             start.countDown();
-    
+
             int successfulCreations = 0;
-    
+
             for (Future<Boolean> future : futures) {
-    
+
                 if (future.get(30, TimeUnit.SECONDS)) {
                     successfulCreations++;
                 }
             }
-    
+
             assertEquals(1, successfulCreations);
-    
-            Integer workflowCount =
-                    jdbcTemplate.queryForObject("""
+
+            Integer workflowCount
+                    = jdbcTemplate.queryForObject("""
                             SELECT COUNT(*)
                             FROM workflows
                             WHERE id = ?
@@ -938,9 +941,9 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                             Integer.class,
                             workflow.id()
                     );
-    
-            Integer taskCount =
-                    jdbcTemplate.queryForObject("""
+
+            Integer taskCount
+                    = jdbcTemplate.queryForObject("""
                             SELECT COUNT(*)
                             FROM workflow_tasks
                             WHERE workflow_id = ?
@@ -948,50 +951,51 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                             Integer.class,
                             workflow.id()
                     );
-    
+
             assertEquals(1, workflowCount);
             assertEquals(2, taskCount);
-    
+
         } finally {
-    
+
             start.countDown();
-    
+
             executor.shutdownNow();
-    
+
             executor.awaitTermination(
                     30,
                     TimeUnit.SECONDS
             );
         }
     }
+
     @Test
     void shouldPreserveExecutionTimestamps() {
-    
-        TaskDefinition taskDefinition =
-                new TaskDefinition(
+
+        TaskDefinition taskDefinition
+                = new TaskDefinition(
                         "timestamp-task",
                         "Timestamp Task",
                         "LOG"
                 );
-    
-        WorkflowDefinition workflow =
-                new WorkflowDefinition(
+
+        WorkflowDefinition workflow
+                = new WorkflowDefinition(
                         UUID.randomUUID().toString(),
                         "Timestamp Workflow",
                         List.of(taskDefinition)
                 );
-    
-        Instant createdAt =
-                Instant.parse(
+
+        Instant createdAt
+                = Instant.parse(
                         "2026-01-01T10:00:00.123456Z"
                 ).truncatedTo(ChronoUnit.MICROS);
-    
-        Instant startedAt =
-                createdAt.plusSeconds(1);
-    
-        Instant completedAt =
-                startedAt.plusSeconds(5);
-    
+
+        Instant startedAt
+                = createdAt.plusSeconds(1);
+
+        Instant completedAt
+                = startedAt.plusSeconds(5);
+
         TaskExecution task = TaskExecution.restore(
                 UUID.randomUUID(),
                 taskDefinition,
@@ -1002,9 +1006,9 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                 "Success",
                 null
         );
-    
-        WorkflowExecution execution =
-                WorkflowExecution.restore(
+
+        WorkflowExecution execution
+                = WorkflowExecution.restore(
                         UUID.randomUUID(),
                         workflow,
                         List.of(task),
@@ -1014,56 +1018,473 @@ void shouldPreserveLegacyWorkflowCompatibility() {
                         completedAt,
                         null
                 );
-    
+
         executionRepository.save(execution);
-    
-        WorkflowExecution restored =
-                executionRepository
+
+        WorkflowExecution restored
+                = executionRepository
                         .findById(execution.getExecutionId())
                         .orElseThrow();
-    
+
         assertEquals(
                 createdAt,
                 restored.getCreatedAt()
         );
-    
+
         assertEquals(
                 startedAt,
                 restored.getStartedAt()
         );
-    
+
         assertEquals(
                 completedAt,
                 restored.getCompletedAt()
         );
-    
+
         assertEquals(
                 execution.getDuration(),
                 restored.getDuration()
         );
-    
-        TaskExecution restoredTask =
-                restored.getTaskExecutions().get(0);
-    
+
+        TaskExecution restoredTask
+                = restored.getTaskExecutions().get(0);
+
         assertEquals(
                 createdAt,
                 restoredTask.getCreatedAt()
         );
-    
+
         assertEquals(
                 startedAt,
                 restoredTask.getStartedAt()
         );
-    
+
         assertEquals(
                 completedAt,
                 restoredTask.getCompletedAt()
         );
-    
+
         assertEquals(
                 task.getDuration(),
                 restoredTask.getDuration()
         );
     }
-    
+
+    @Test
+    void shouldPersistParallelWorkflowExecution() {
+
+        var workflow = createDagWorkflow();
+
+        workflowService.createWorkflow(workflow);
+
+        var execution = workflowService.executeWorkflow(
+                workflow.id(),
+                ExecutionMode.PARALLEL
+        );
+
+        var restored = executionRepository
+                .findById(execution.getExecutionId())
+                .orElseThrow();
+
+        assertEquals(
+                WorkflowStatus.COMPLETED,
+                restored.getStatus()
+        );
+
+        assertEquals(
+                execution.getExecutionId(),
+                restored.getExecutionId()
+        );
+
+        assertEquals(
+                workflow,
+                restored.getDefinition()
+        );
+
+        assertEquals(
+                4,
+                restored.getTaskExecutions().size()
+        );
+    }
+
+    @Test
+    void shouldPersistAutoWorkflowExecution() {
+
+        var workflow = createDagWorkflow();
+
+        workflowService.createWorkflow(workflow);
+
+        var execution = workflowService.executeWorkflow(
+                workflow.id(),
+                ExecutionMode.AUTO
+        );
+
+        var restored = executionRepository
+                .findById(execution.getExecutionId())
+                .orElseThrow();
+
+        assertEquals(
+                WorkflowStatus.COMPLETED,
+                restored.getStatus()
+        );
+
+        assertEquals(
+                workflow,
+                restored.getDefinition()
+        );
+
+        for (var task : restored.getTaskExecutions()) {
+
+            assertEquals(
+                    TaskStatus.COMPLETED,
+                    task.getStatus()
+            );
+        }
+    }
+
+    @Test
+    void shouldPreserveParallelTaskDependencies() {
+
+        var workflow = createDagWorkflow();
+
+        workflowService.createWorkflow(workflow);
+
+        var execution = workflowService.executeWorkflow(
+                workflow.id(),
+                ExecutionMode.PARALLEL
+        );
+
+        var restored = executionRepository
+                .findById(execution.getExecutionId())
+                .orElseThrow();
+
+        var tasks = restored.getDefinition().tasks();
+
+        assertEquals(
+                List.of(),
+                tasks.get(0).dependencies()
+        );
+
+        assertEquals(
+                List.of("A"),
+                tasks.get(1).dependencies()
+        );
+
+        assertEquals(
+                List.of("A"),
+                tasks.get(2).dependencies()
+        );
+
+        assertEquals(
+                List.of("B", "C"),
+                tasks.get(3).dependencies()
+        );
+    }
+
+    @Test
+    void shouldPersistFailedParallelWorkflow() {
+
+        var workflow = new WorkflowDefinition(
+                UUID.randomUUID().toString(),
+                "Parallel Failure Persistence",
+                List.of(
+                        new TaskDefinition(
+                                "A",
+                                "Start",
+                                "LOG"
+                        ),
+                        new TaskDefinition(
+                                "B",
+                                "Failing Task",
+                                "UNKNOWN",
+                                List.of("A")
+                        ),
+                        new TaskDefinition(
+                                "C",
+                                "Independent Task",
+                                "LOG",
+                                List.of("A")
+                        ),
+                        new TaskDefinition(
+                                "D",
+                                "Dependent Task",
+                                "LOG",
+                                List.of("B")
+                        )
+                )
+        );
+
+        workflowService.createWorkflow(workflow);
+
+        var execution = workflowService.executeWorkflow(
+                workflow.id(),
+                ExecutionMode.PARALLEL
+        );
+
+        var restored = executionRepository
+                .findById(execution.getExecutionId())
+                .orElseThrow();
+
+        assertEquals(
+                WorkflowStatus.FAILED,
+                restored.getStatus()
+        );
+
+        assertNotNull(restored.getErrorMessage());
+
+        var tasks = restored.getTaskExecutions();
+
+        assertEquals(
+                TaskStatus.COMPLETED,
+                tasks.get(0).getStatus()
+        );
+
+        assertEquals(
+                TaskStatus.FAILED,
+                tasks.get(1).getStatus()
+        );
+
+        assertEquals(
+                TaskStatus.COMPLETED,
+                tasks.get(2).getStatus()
+        );
+
+        assertEquals(
+                TaskStatus.SKIPPED,
+                tasks.get(3).getStatus()
+        );
+    }
+
+    @Test
+    void shouldPersistHistoryAcrossExecutionModes() {
+
+        var workflow = createDagWorkflow();
+
+        workflowService.createWorkflow(workflow);
+
+        var sequential = workflowService.executeWorkflow(
+                workflow.id(),
+                ExecutionMode.SEQUENTIAL
+        );
+
+        var parallel = workflowService.executeWorkflow(
+                workflow.id(),
+                ExecutionMode.PARALLEL
+        );
+
+        var automatic = workflowService.executeWorkflow(
+                workflow.id(),
+                ExecutionMode.AUTO
+        );
+
+        var history = executionRepository
+                .findByWorkflowId(workflow.id());
+
+        assertEquals(3, history.size());
+
+        var executionIds = history.stream()
+                .map(WorkflowExecution::getExecutionId)
+                .toList();
+
+        assertTrue(
+                executionIds.contains(
+                        sequential.getExecutionId()
+                )
+        );
+
+        assertTrue(
+                executionIds.contains(
+                        parallel.getExecutionId()
+                )
+        );
+
+        assertTrue(
+                executionIds.contains(
+                        automatic.getExecutionId()
+                )
+        );
+
+        assertEquals(
+                3L,
+                executionIds.stream().distinct().count()
+        );
+
+        for (var execution : history) {
+
+            assertEquals(
+                    WorkflowStatus.COMPLETED,
+                    execution.getStatus()
+            );
+        }
+    }
+
+    @Test
+    void shouldPreserveParallelHistoryAfterDeletion() {
+
+        var workflow = createDagWorkflow();
+
+        workflowService.createWorkflow(workflow);
+
+        var execution = workflowService.executeWorkflow(
+                workflow.id(),
+                ExecutionMode.PARALLEL
+        );
+
+        workflowService.deleteWorkflow(workflow.id());
+
+        assertTrue(
+                workflowRepository
+                        .findById(workflow.id())
+                        .isEmpty()
+        );
+
+        var restored = executionRepository
+                .findById(execution.getExecutionId())
+                .orElseThrow();
+
+        assertEquals(
+                execution.getExecutionId(),
+                restored.getExecutionId()
+        );
+
+        assertEquals(
+                workflow,
+                restored.getDefinition()
+        );
+
+        assertEquals(
+                WorkflowStatus.COMPLETED,
+                restored.getStatus()
+        );
+    }
+
+    @Test
+    void shouldPreserveParallelExecutionTimestamps() {
+
+        var workflow = createDagWorkflow();
+
+        workflowService.createWorkflow(workflow);
+
+        var execution = workflowService.executeWorkflow(
+                workflow.id(),
+                ExecutionMode.PARALLEL
+        );
+
+        var restored = executionRepository
+                .findById(execution.getExecutionId())
+                .orElseThrow();
+
+        assertEquals(
+                WorkflowStatus.COMPLETED,
+                restored.getStatus()
+        );
+
+        for (var task : restored.getTaskExecutions()) {
+
+            assertNotNull(task.getStartedAt());
+
+            assertNotNull(task.getCompletedAt());
+
+            assertFalse(
+                    task.getCompletedAt()
+                            .isBefore(task.getStartedAt())
+            );
+
+            assertEquals(
+                    TaskStatus.COMPLETED,
+                    task.getStatus()
+            );
+        }
+    }
+
+    @Test
+    void shouldPersistConcurrentWorkflowExecutions()
+            throws Exception {
+
+        var workflow = createDagWorkflow();
+
+        workflowService.createWorkflow(workflow);
+
+        int executionCount = 5;
+
+        var startSignal = new CountDownLatch(1);
+
+        List<Future<UUID>> futures = new ArrayList<>();
+
+        try (var executor
+                = Executors.newFixedThreadPool(executionCount)) {
+
+            for (int i = 0; i < executionCount; i++) {
+
+                futures.add(
+                        executor.submit(() -> {
+
+                            startSignal.await();
+
+                            var execution
+                                    = workflowService.executeWorkflow(
+                                            workflow.id(),
+                                            ExecutionMode.PARALLEL
+                                    );
+
+                            assertEquals(
+                                    WorkflowStatus.COMPLETED,
+                                    execution.getStatus()
+                            );
+
+                            return execution.getExecutionId();
+                        })
+                );
+            }
+
+            startSignal.countDown();
+
+            List<UUID> executionIds = new ArrayList<>();
+
+            for (var future : futures) {
+
+                executionIds.add(
+                        future.get(30, TimeUnit.SECONDS)
+                );
+            }
+
+            assertEquals(
+                    (long) executionCount,
+                    executionIds.stream()
+                            .distinct()
+                            .count()
+            );
+
+            var history = executionRepository
+                    .findByWorkflowId(workflow.id());
+
+            assertEquals(
+                    executionCount,
+                    history.size()
+            );
+
+            for (UUID executionId : executionIds) {
+
+                var restored = executionRepository
+                        .findById(executionId)
+                        .orElseThrow();
+
+                assertEquals(
+                        WorkflowStatus.COMPLETED,
+                        restored.getStatus()
+                );
+
+                assertEquals(
+                        workflow,
+                        restored.getDefinition()
+                );
+
+                assertEquals(
+                        4,
+                        restored.getTaskExecutions().size()
+                );
+            }
+        }
+    }
+
 }
