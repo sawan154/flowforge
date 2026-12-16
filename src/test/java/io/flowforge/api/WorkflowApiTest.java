@@ -12,6 +12,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.UUID;
 
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(
@@ -23,6 +26,9 @@ class WorkflowApiTest {
 
     private final HttpClient client =
             HttpClient.newHttpClient();
+
+    private final ObjectMapper jsonMapper =
+        new ObjectMapper();        
 
     private String baseUrl() {
         return "http://localhost:" + port + "/api/v1";
@@ -93,6 +99,419 @@ class WorkflowApiTest {
                 request,
                 HttpResponse.BodyHandlers.ofString());
     }
+
+    private String dagJson(String id) {
+
+    return """
+            {
+                "id": "%s",
+                "name": "DAG Integration Workflow",
+                "tasks": [
+                    {
+                        "id": "D",
+                        "name": "Shipment",
+                        "type": "LOG",
+                        "dependencies": ["B", "C"]
+                    },
+                    {
+                        "id": "B",
+                        "name": "Payment",
+                        "type": "LOG",
+                        "dependencies": ["A"]
+                    },
+                    {
+                        "id": "C",
+                        "name": "Inventory",
+                        "type": "LOG",
+                        "dependencies": ["A"]
+                    },
+                    {
+                        "id": "A",
+                        "name": "Validate",
+                        "type": "LOG"
+                    }
+                ]
+            }
+            """.formatted(id);
+}
+
+@Test
+void shouldCreateDagWorkflow() throws Exception {
+
+    String id = uniqueId();
+
+    var response = post(
+            "/workflows",
+            dagJson(id)
+    );
+
+    assertEquals(201, response.statusCode());
+
+    JsonNode json =
+            jsonMapper.readTree(response.body());
+
+    assertEquals(id, json.get("id").asText());
+
+    assertEquals(4, json.get("tasks").size());
+
+    assertEquals(
+            2,
+            json.get("tasks")
+                    .get(0)
+                    .get("dependencies")
+                    .size()
+    );
+}
+
+@Test
+void shouldRetrieveDagDependencies() throws Exception {
+
+    String id = uniqueId();
+
+    assertEquals(
+            201,
+            post("/workflows", dagJson(id)).statusCode()
+    );
+
+    var response = get("/workflows/" + id);
+
+    assertEquals(200, response.statusCode());
+
+    JsonNode json =
+            jsonMapper.readTree(response.body());
+
+    JsonNode dependencies =
+            json.get("tasks")
+                    .get(0)
+                    .get("dependencies");
+
+    assertEquals("B", dependencies.get(0).asText());
+    assertEquals("C", dependencies.get(1).asText());
+}
+
+@Test
+void shouldExecuteDagWorkflow() throws Exception {
+
+    String id = uniqueId();
+
+    post("/workflows", dagJson(id));
+
+    var response = post(
+            "/workflows/" + id + "/execute",
+            ""
+    );
+
+    assertEquals(201, response.statusCode());
+
+    JsonNode json =
+            jsonMapper.readTree(response.body());
+
+    assertEquals(
+            "COMPLETED",
+            json.get("status").asText()
+    );
+
+    assertEquals(4, json.get("tasks").size());
+
+    for (JsonNode task : json.get("tasks")) {
+
+        assertEquals(
+                "COMPLETED",
+                task.get("status").asText()
+        );
+    }
+}
+
+@Test
+void shouldRejectCircularDependencies() throws Exception {
+
+    String id = uniqueId();
+
+    var response = post("/workflows", """
+            {
+                "id": "%s",
+                "name": "Circular Workflow",
+                "tasks": [
+                    {
+                        "id": "A",
+                        "name": "First",
+                        "type": "LOG",
+                        "dependencies": ["B"]
+                    },
+                    {
+                        "id": "B",
+                        "name": "Second",
+                        "type": "LOG",
+                        "dependencies": ["A"]
+                    }
+                ]
+            }
+            """.formatted(id));
+
+    assertEquals(400, response.statusCode());
+
+    assertTrue(
+            response.body().contains(
+                    "Circular dependency detected"
+            )
+    );
+
+    assertEquals(
+            404,
+            get("/workflows/" + id).statusCode()
+    );
+}
+
+@Test
+void shouldRejectUnknownDependency() throws Exception {
+
+    var response = post("/workflows", """
+            {
+                "id": "%s",
+                "name": "Unknown Dependency",
+                "tasks": [
+                    {
+                        "id": "A",
+                        "name": "First",
+                        "type": "LOG",
+                        "dependencies": ["UNKNOWN"]
+                    }
+                ]
+            }
+            """.formatted(uniqueId()));
+
+    assertEquals(400, response.statusCode());
+}
+
+@Test
+void shouldRejectSelfDependency() throws Exception {
+
+    var response = post("/workflows", """
+            {
+                "id": "%s",
+                "name": "Self Dependency",
+                "tasks": [
+                    {
+                        "id": "A",
+                        "name": "First",
+                        "type": "LOG",
+                        "dependencies": ["A"]
+                    }
+                ]
+            }
+            """.formatted(uniqueId()));
+
+    assertEquals(400, response.statusCode());
+}
+
+@Test
+void shouldRejectDuplicateDependencies() throws Exception {
+
+    var response = post("/workflows", """
+            {
+                "id": "%s",
+                "name": "Duplicate Dependencies",
+                "tasks": [
+                    {
+                        "id": "A",
+                        "name": "First",
+                        "type": "LOG"
+                    },
+                    {
+                        "id": "B",
+                        "name": "Second",
+                        "type": "LOG",
+                        "dependencies": ["A", "A"]
+                    }
+                ]
+            }
+            """.formatted(uniqueId()));
+
+    assertEquals(400, response.statusCode());
+}
+
+@Test
+void shouldRejectBlankDependency() throws Exception {
+
+    var response = post("/workflows", """
+            {
+                "id": "%s",
+                "name": "Blank Dependency",
+                "tasks": [
+                    {
+                        "id": "A",
+                        "name": "First",
+                        "type": "LOG",
+                        "dependencies": [" "]
+                    }
+                ]
+            }
+            """.formatted(uniqueId()));
+
+    assertEquals(400, response.statusCode());
+}
+
+@Test
+void shouldRejectNullDependencyElement() throws Exception {
+
+    var response = post("/workflows", """
+            {
+                "id": "%s",
+                "name": "Null Dependency",
+                "tasks": [
+                    {
+                        "id": "A",
+                        "name": "First",
+                        "type": "LOG",
+                        "dependencies": [null]
+                    }
+                ]
+            }
+            """.formatted(uniqueId()));
+
+    assertEquals(400, response.statusCode());
+}
+
+@Test
+void shouldPreserveLegacyWorkflowRequests()
+        throws Exception {
+
+    String id = uniqueId();
+
+    var response = post(
+            "/workflows",
+            workflowJson(id)
+    );
+
+    assertEquals(201, response.statusCode());
+
+    JsonNode json =
+            jsonMapper.readTree(response.body());
+
+    for (JsonNode task : json.get("tasks")) {
+
+        assertEquals(
+                0,
+                task.get("dependencies").size()
+        );
+    }
+}
+
+@Test
+void shouldPreserveDependenciesInExecutionHistory()
+        throws Exception {
+
+    String id = uniqueId();
+
+    post("/workflows", dagJson(id));
+
+    var execution = post(
+            "/workflows/" + id + "/execute",
+            ""
+    );
+
+    assertEquals(201, execution.statusCode());
+
+    var response = get(
+            "/workflows/" + id + "/executions"
+    );
+
+    assertEquals(200, response.statusCode());
+
+    JsonNode history =
+            jsonMapper.readTree(response.body());
+
+    assertEquals(1, history.size());
+
+    JsonNode task = history.get(0)
+            .get("tasks")
+            .get(0);
+
+    assertEquals("D", task.get("taskId").asText());
+
+    assertEquals(
+            2,
+            task.get("dependencies").size()
+    );
+}
+
+@Test
+void shouldPropagateDagFailureThroughApi()
+        throws Exception {
+
+    String id = uniqueId();
+
+    var creation = post("/workflows", """
+            {
+                "id": "%s",
+                "name": "Failure Propagation",
+                "tasks": [
+                    {
+                        "id": "A",
+                        "name": "Validation",
+                        "type": "LOG"
+                    },
+                    {
+                        "id": "B",
+                        "name": "Failing Task",
+                        "type": "UNKNOWN",
+                        "dependencies": ["A"]
+                    },
+                    {
+                        "id": "C",
+                        "name": "Independent Task",
+                        "type": "LOG",
+                        "dependencies": ["A"]
+                    },
+                    {
+                        "id": "D",
+                        "name": "Dependent Task",
+                        "type": "LOG",
+                        "dependencies": ["B"]
+                    }
+                ]
+            }
+            """.formatted(id));
+
+    assertEquals(201, creation.statusCode());
+
+    var response = post(
+            "/workflows/" + id + "/execute",
+            ""
+    );
+
+    assertEquals(201, response.statusCode());
+
+    JsonNode json =
+            jsonMapper.readTree(response.body());
+
+    assertEquals(
+            "FAILED",
+            json.get("status").asText()
+    );
+
+    JsonNode tasks = json.get("tasks");
+
+    assertEquals(
+            "COMPLETED",
+            tasks.get(0).get("status").asText()
+    );
+
+    assertEquals(
+            "FAILED",
+            tasks.get(1).get("status").asText()
+    );
+
+    assertEquals(
+            "COMPLETED",
+            tasks.get(2).get("status").asText()
+    );
+
+    assertEquals(
+            "SKIPPED",
+            tasks.get(3).get("status").asText()
+    );
+}
 
     @Test
     void shouldCreateWorkflow() throws Exception {

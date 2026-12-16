@@ -32,12 +32,14 @@ public final class WorkflowController {
             UriComponentsBuilder uriBuilder) {
 
         var tasks = request.tasks()
-                .stream()
-                .map(task -> new TaskDefinition(
-                        task.id(),
-                        task.name(),
-                        task.type()))
-                .toList();
+        .stream()
+        .map(task -> new TaskDefinition(
+                task.id(),
+                task.name(),
+                task.type(),
+                task.dependencies()
+        ))
+        .toList();
 
         var definition = new WorkflowDefinition(
                 request.id(),
