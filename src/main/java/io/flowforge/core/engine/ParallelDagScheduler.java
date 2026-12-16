@@ -1,0 +1,344 @@
+package io.flowforge.core.engine;
+
+import io.flowforge.core.concurrency.BoundedTaskRunner;
+import io.flowforge.core.executor.TaskExecutor;
+import io.flowforge.core.executor.TaskExecutorRegistry;
+import io.flowforge.core.graph.WorkflowGraph;
+import io.flowforge.core.graph.WorkflowValidator;
+import io.flowforge.core.model.TaskExecution;
+import io.flowforge.core.model.TaskStatus;
+import io.flowforge.core.model.WorkflowDefinition;
+import io.flowforge.core.model.WorkflowExecution;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+
+public final class ParallelDagScheduler {
+
+    private static final Logger logger =
+            LoggerFactory.getLogger(
+                    ParallelDagScheduler.class
+            );
+
+    private final TaskExecutorRegistry registry;
+
+    private final WorkflowValidator validator;
+
+    private final int maxConcurrency;
+
+    public ParallelDagScheduler(
+            TaskExecutorRegistry registry,
+            int maxConcurrency) {
+
+        this.registry = Objects.requireNonNull(registry);
+
+        if (maxConcurrency <= 0) {
+            throw new IllegalArgumentException(
+                    "Maximum concurrency must be positive"
+            );
+        }
+
+        this.maxConcurrency = maxConcurrency;
+
+        this.validator = new WorkflowValidator();
+    }
+
+    public WorkflowExecution execute(
+            WorkflowDefinition definition)
+            throws InterruptedException {
+
+        WorkflowGraph graph =
+                validator.validate(definition);
+
+        WorkflowExecution workflow =
+                new WorkflowExecution(definition);
+
+        workflow.start();
+
+        Map<String, TaskExecution> taskLookup =
+                buildTaskLookup(workflow);
+
+        Map<String, Integer> remainingDependencies =
+                graph.copyInDegrees();
+
+        Deque<String> readyQueue =
+                new ArrayDeque<>(graph.getRootTasks());
+
+        BlockingQueue<FutureTask<String>> completionQueue =
+                new LinkedBlockingQueue<>();
+
+        List<String> failedTasks = new ArrayList<>();
+
+        int runningTasks = 0;
+        int processedTasks = 0;
+
+        logger.info(
+                "Starting parallel workflow: id={}, concurrency={}",
+                definition.id(),
+                maxConcurrency
+        );
+
+        try (var runner =
+                     new BoundedTaskRunner(maxConcurrency)) {
+
+            while (processedTasks < graph.getVertexCount()) {
+
+                while (!readyQueue.isEmpty()
+                        && runningTasks < maxConcurrency) {
+
+                    String taskId =
+                            readyQueue.removeFirst();
+
+                    TaskExecution task =
+                            taskLookup.get(taskId);
+
+                    if (!dependenciesSatisfied(
+                            graph,
+                            taskId,
+                            taskLookup)) {
+
+                        task.skip();
+
+                        processedTasks++;
+
+                        resolveDependents(
+                                graph,
+                                taskId,
+                                remainingDependencies,
+                                readyQueue
+                        );
+
+                        continue;
+                    }
+
+                    FutureTask<String> future =
+                            new FutureTask<>(() -> {
+
+                                executeTask(task);
+
+                                return taskId;
+                            });
+
+                    runner.submit(() -> {
+
+                        future.run();
+
+                        completionQueue.add(future);
+
+                        return null;
+                    });
+
+                    runningTasks++;
+                }
+
+                if (runningTasks == 0) {
+
+                    if (processedTasks
+                            == graph.getVertexCount()) {
+                        break;
+                    }
+
+                    throw new IllegalStateException(
+                            "Scheduler stalled with unfinished tasks"
+                    );
+                }
+
+                FutureTask<String> completed =
+                        completionQueue.take();
+
+                String completedTaskId;
+
+                try {
+
+                    completedTaskId = completed.get();
+
+                } catch (ExecutionException exception) {
+
+                    throw new IllegalStateException(
+                            "Unexpected scheduler worker failure",
+                            exception.getCause()
+                    );
+                }
+
+                runningTasks--;
+                processedTasks++;
+
+                TaskExecution completedTask =
+                        taskLookup.get(completedTaskId);
+
+                if (completedTask.getStatus()
+                        == TaskStatus.FAILED) {
+
+                    failedTasks.add(completedTaskId);
+                }
+
+                resolveDependents(
+                        graph,
+                        completedTaskId,
+                        remainingDependencies,
+                        readyQueue
+                );
+            }
+        }
+
+        if (!workflow.allTasksTerminal()) {
+
+            throw new IllegalStateException(
+                    "Workflow contains unfinished tasks"
+            );
+        }
+
+        if (failedTasks.isEmpty()) {
+
+            workflow.complete();
+
+        } else {
+
+            failedTasks.sort(String::compareTo);
+
+            workflow.fail(
+                    "Workflow failed. Failed tasks: "
+                            + String.join(", ", failedTasks)
+            );
+        }
+
+        logger.info(
+                "Parallel workflow finished: id={}, status={}, duration={}",
+                workflow.getExecutionId(),
+                workflow.getStatus(),
+                workflow.getDuration()
+        );
+
+        return workflow;
+    }
+
+    private Map<String, TaskExecution> buildTaskLookup(
+            WorkflowExecution workflow) {
+
+        Map<String, TaskExecution> lookup =
+                new HashMap<>();
+
+        for (TaskExecution task :
+                workflow.getTaskExecutions()) {
+
+            lookup.put(
+                    task.getDefinition().id(),
+                    task
+            );
+        }
+
+        return lookup;
+    }
+
+    private boolean dependenciesSatisfied(
+            WorkflowGraph graph,
+            String taskId,
+            Map<String, TaskExecution> taskLookup) {
+
+        for (String dependency :
+                graph.getDependencies(taskId)) {
+
+            if (taskLookup.get(dependency).getStatus()
+                    != TaskStatus.COMPLETED) {
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void resolveDependents(
+            WorkflowGraph graph,
+            String completedTaskId,
+            Map<String, Integer> remainingDependencies,
+            Deque<String> readyQueue) {
+
+        for (String dependent :
+                graph.getDependents(completedTaskId)) {
+
+            int remaining =
+                    remainingDependencies.compute(
+                            dependent,
+                            (id, count) -> count - 1
+                    );
+
+            if (remaining < 0) {
+
+                throw new IllegalStateException(
+                        "Negative dependency count: "
+                                + dependent
+                );
+            }
+
+            if (remaining == 0) {
+
+                readyQueue.addLast(dependent);
+            }
+        }
+    }
+
+    private void executeTask(TaskExecution task) {
+
+        if (!task.tryStart()) {
+
+            throw new IllegalStateException(
+                    "Task already claimed: "
+                            + task.getDefinition().id()
+            );
+        }
+
+        try {
+
+            TaskExecutor executor =
+                    registry.getExecutor(
+                            task.getDefinition().type()
+                    );
+
+            Object result =
+                    executor.execute(task.getDefinition());
+
+            task.complete(result);
+
+            logger.info(
+                    "Parallel task completed: id={}, thread={}",
+                    task.getDefinition().id(),
+                    Thread.currentThread().getName()
+            );
+
+        } catch (Exception exception) {
+
+            if (exception instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+
+            String message = exception.getMessage();
+
+            if (message == null || message.isBlank()) {
+
+                message =
+                        exception.getClass().getSimpleName();
+            }
+
+            task.fail(message);
+
+            logger.error(
+                    "Parallel task failed: id={}",
+                    task.getDefinition().id(),
+                    exception
+            );
+        }
+    }
+}
