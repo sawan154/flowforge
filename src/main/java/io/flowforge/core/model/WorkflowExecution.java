@@ -14,7 +14,7 @@ public final class WorkflowExecution {
     private final List<TaskExecution> taskExecutions;
     private final Instant createdAt;
 
-    private WorkflowStatus status;
+    private volatile WorkflowStatus status;
     private Instant startedAt;
     private Instant completedAt;
     private String errorMessage;
@@ -116,14 +116,14 @@ public final class WorkflowExecution {
         }
     }
 
-    public void start() {
+	public synchronized void start() {
         requireStatus(WorkflowStatus.PENDING);
 
         startedAt = Instant.now();
         status = WorkflowStatus.RUNNING;
     }
 
-    public void complete() {
+    public synchronized void complete() {
         requireStatus(WorkflowStatus.RUNNING);
 
         boolean allCompleted =
@@ -142,7 +142,7 @@ public final class WorkflowExecution {
         status = WorkflowStatus.COMPLETED;
     }
 
-    public void fail(String errorMessage) {
+    public synchronized void fail(String errorMessage) {
         requireStatus(WorkflowStatus.RUNNING);
 
         Objects.requireNonNull(errorMessage);
@@ -179,7 +179,7 @@ public final class WorkflowExecution {
         }
     }
 
-    public Duration getDuration() {
+    public synchronized Duration getDuration() {
 
         if (startedAt == null) {
             return Duration.ZERO;
@@ -213,15 +213,61 @@ public final class WorkflowExecution {
         return createdAt;
     }
 
-    public Instant getStartedAt() {
+    public synchronized Instant getStartedAt() {
         return startedAt;
     }
 
-    public Instant getCompletedAt() {
+    public synchronized Instant getCompletedAt() {
         return completedAt;
     }
 
-    public String getErrorMessage() {
+	public synchronized String getErrorMessage() {
         return errorMessage;
     }
+    public synchronized boolean tryStart() {
+
+    if (status != WorkflowStatus.PENDING) {
+        return false;
+    }
+
+    startedAt = Instant.now();
+    status = WorkflowStatus.RUNNING;
+
+    return true;
+}
+
+public boolean isTerminal() {
+
+    return switch (status) {
+
+        case COMPLETED, FAILED, CANCELLED -> true;
+
+        default -> false;
+    };
+}
+
+public boolean allTasksTerminal() {
+
+    return taskExecutions.stream()
+            .allMatch(TaskExecution::isTerminal);
+}
+
+public synchronized WorkflowExecutionSnapshot snapshot() {
+
+    List<TaskExecutionSnapshot> taskSnapshots =
+            taskExecutions.stream()
+                    .map(TaskExecution::snapshot)
+                    .toList();
+
+    return new WorkflowExecutionSnapshot(
+            executionId,
+            definition,
+            status,
+            createdAt,
+            startedAt,
+            completedAt,
+            errorMessage,
+            taskSnapshots
+    );
+}
 }
