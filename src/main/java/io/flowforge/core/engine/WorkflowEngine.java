@@ -1,15 +1,23 @@
-
 package io.flowforge.core.engine;
 
 import io.flowforge.core.executor.TaskExecutor;
 import io.flowforge.core.executor.TaskExecutorRegistry;
+import io.flowforge.core.graph.TopologicalSorter;
+import io.flowforge.core.graph.WorkflowGraph;
+import io.flowforge.core.graph.WorkflowValidator;
 import io.flowforge.core.model.TaskExecution;
+import io.flowforge.core.model.TaskStatus;
 import io.flowforge.core.model.WorkflowDefinition;
 import io.flowforge.core.model.WorkflowExecution;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 @Service
 public final class WorkflowEngine {
@@ -19,12 +27,21 @@ public final class WorkflowEngine {
 
     private final TaskExecutorRegistry registry;
 
+    private final WorkflowValidator validator =
+            new WorkflowValidator();
+
+    private final TopologicalSorter sorter =
+            new TopologicalSorter();
+
     public WorkflowEngine(TaskExecutorRegistry registry) {
         this.registry = registry;
     }
 
     public WorkflowExecution execute(
             WorkflowDefinition definition) {
+
+        WorkflowGraph graph =
+                validator.validate(definition);
 
         WorkflowExecution workflow =
                 new WorkflowExecution(definition);
@@ -37,55 +54,183 @@ public final class WorkflowEngine {
                 workflow.getExecutionId()
         );
 
-        for (TaskExecution task : workflow.getTaskExecutions()) {
+        if (graph.getEdgeCount() == 0) {
 
-            task.start();
+            executeSequentially(workflow);
 
-            try {
+        } else {
 
-                TaskExecutor executor =
-                        registry.getExecutor(
-                                task.getDefinition().type());
-
-                Object result =
-                        executor.execute(task.getDefinition());
-
-                task.complete(result);
-
-            } catch (Exception exception) {
-
-                String message = exception.getMessage();
-
-                if (message == null || message.isBlank()) {
-                    message = exception.getClass().getSimpleName();
-                }
-
-                task.fail(message);
-
-                workflow.fail(
-                        "Task failed: "
-                        + task.getDefinition().id()
-                        + " - " + message
-                );
-
-                logger.error(
-                        "Workflow execution failed: {}",
-                        workflow.getExecutionId(),
-                        exception
-                );
-
-                return workflow;
-            }
+            executeUsingDependencies(workflow, graph);
         }
 
-        workflow.complete();
-
         logger.info(
-                "Workflow completed: executionId={}, duration={}",
+                "Workflow finished: executionId={}, status={}, duration={}",
                 workflow.getExecutionId(),
+                workflow.getStatus(),
                 workflow.getDuration()
         );
 
         return workflow;
+    }
+
+    private void executeSequentially(
+            WorkflowExecution workflow) {
+
+        for (TaskExecution task :
+                workflow.getTaskExecutions()) {
+
+            boolean successful = executeTask(task);
+
+            if (!successful) {
+
+                workflow.fail(
+                        "Task failed: "
+                                + task.getDefinition().id()
+                                + " - "
+                                + task.getErrorMessage()
+                );
+
+                return;
+            }
+        }
+
+        workflow.complete();
+    }
+
+    private void executeUsingDependencies(
+            WorkflowExecution workflow,
+            WorkflowGraph graph) {
+
+        List<String> executionOrder =
+                sorter.sort(graph);
+
+        Map<String, TaskExecution> taskLookup =
+                new HashMap<>();
+
+        for (TaskExecution task :
+                workflow.getTaskExecutions()) {
+
+            taskLookup.put(
+                    task.getDefinition().id(),
+                    task
+            );
+        }
+
+        List<String> failedTasks =
+                new ArrayList<>();
+
+        for (String taskId : executionOrder) {
+
+            TaskExecution task =
+                    taskLookup.get(taskId);
+
+            boolean dependenciesSatisfied =
+                    areDependenciesSatisfied(
+                            graph,
+                            taskId,
+                            taskLookup
+                    );
+
+            if (!dependenciesSatisfied) {
+
+                task.skip();
+
+                logger.warn(
+                        "Skipping task {} because a dependency did not complete",
+                        taskId
+                );
+
+                continue;
+            }
+
+            boolean successful = executeTask(task);
+
+            if (!successful) {
+                failedTasks.add(taskId);
+            }
+        }
+
+        if (!failedTasks.isEmpty()) {
+
+            workflow.fail(
+                    "Workflow failed. Failed tasks: "
+                            + String.join(", ", failedTasks)
+            );
+
+            return;
+        }
+
+        workflow.complete();
+    }
+
+    private boolean areDependenciesSatisfied(
+            WorkflowGraph graph,
+            String taskId,
+            Map<String, TaskExecution> taskLookup) {
+
+        for (String dependencyId :
+                graph.getDependencies(taskId)) {
+
+            TaskExecution dependency =
+                    taskLookup.get(dependencyId);
+
+            if (dependency.getStatus()
+                    != TaskStatus.COMPLETED) {
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private boolean executeTask(TaskExecution task) {
+
+        task.start();
+
+        try {
+
+            TaskExecutor executor =
+                    registry.getExecutor(
+                            task.getDefinition().type()
+                    );
+
+            Object result =
+                    executor.execute(task.getDefinition());
+
+            task.complete(result);
+
+            logger.info(
+                    "Task completed: id={}, duration={}",
+                    task.getDefinition().id(),
+                    task.getDuration()
+            );
+
+            return true;
+
+        } catch (Exception exception) {
+
+            if (exception instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+
+            String message = exception.getMessage();
+
+            if (message == null || message.isBlank()) {
+
+                message = exception.getClass()
+                        .getSimpleName();
+            }
+
+            task.fail(message);
+
+            logger.error(
+                    "Task failed: id={}",
+                    task.getDefinition().id(),
+                    exception
+            );
+
+            return false;
+        }
     }
 }
