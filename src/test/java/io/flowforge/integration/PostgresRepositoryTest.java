@@ -98,6 +98,273 @@ class PostgresRepositoryTest {
         );
     }
 
+    private WorkflowDefinition createDagWorkflow() {
+
+    return new WorkflowDefinition(
+            UUID.randomUUID().toString(),
+            "Persistent DAG Workflow",
+            List.of(
+                    new TaskDefinition(
+                            "A", "Validate", "LOG"
+                    ),
+                    new TaskDefinition(
+                            "B", "Payment", "LOG",
+                            List.of("A")
+                    ),
+                    new TaskDefinition(
+                            "C", "Inventory", "LOG",
+                            List.of("A")
+                    ),
+                    new TaskDefinition(
+                            "D", "Shipment", "LOG",
+                            List.of("B", "C")
+                    )
+            )
+    );
+}
+
+@Test
+void shouldApplyDependencyMigration() {
+
+    Integer count = jdbcTemplate.queryForObject("""
+            SELECT COUNT(*)
+            FROM flyway_schema_history
+            WHERE version = '2'
+            AND success = true
+            """,
+            Integer.class
+    );
+
+    assertEquals(1, count);
+}
+
+@Test
+void shouldPersistDagDependencies() {
+
+    WorkflowDefinition workflow =
+            createDagWorkflow();
+
+    workflowRepository.saveIfAbsent(workflow);
+
+    WorkflowDefinition restored =
+            workflowRepository.findById(workflow.id())
+                    .orElseThrow();
+
+    assertEquals(workflow, restored);
+
+    assertEquals(
+            List.of("B", "C"),
+            restored.tasks().get(3).dependencies()
+    );
+}
+
+@Test
+void shouldStoreCorrectNumberOfEdges() {
+
+    WorkflowDefinition workflow =
+            createDagWorkflow();
+
+    workflowRepository.saveIfAbsent(workflow);
+
+    Integer count = jdbcTemplate.queryForObject("""
+            SELECT COUNT(*)
+            FROM workflow_task_dependencies
+            WHERE workflow_id = ?
+            """,
+            Integer.class,
+            workflow.id()
+    );
+
+    assertEquals(4, count);
+}
+
+@Test
+void shouldPreserveDependencyOrder() {
+
+    WorkflowDefinition workflow =
+            new WorkflowDefinition(
+                    UUID.randomUUID().toString(),
+                    "Dependency Order Test",
+                    List.of(
+                            new TaskDefinition(
+                                    "A", "First", "LOG"
+                            ),
+                            new TaskDefinition(
+                                    "B", "Second", "LOG"
+                            ),
+                            new TaskDefinition(
+                                    "C", "Third", "LOG",
+                                    List.of("B", "A")
+                            )
+                    )
+            );
+
+    workflowRepository.saveIfAbsent(workflow);
+
+    WorkflowDefinition restored =
+            workflowRepository.findById(workflow.id())
+                    .orElseThrow();
+
+    assertEquals(
+            List.of("B", "A"),
+            restored.tasks().get(2).dependencies()
+    );
+}
+
+@Test
+void shouldPersistDagExecutionSnapshot() {
+
+    WorkflowDefinition workflow =
+            createDagWorkflow();
+
+    WorkflowExecution execution =
+            workflowEngine.execute(workflow);
+
+    executionRepository.save(execution);
+
+    WorkflowExecution restored =
+            executionRepository.findById(
+                    execution.getExecutionId()
+            ).orElseThrow();
+
+    assertEquals(
+            workflow,
+            restored.getDefinition()
+    );
+
+    assertEquals(
+            WorkflowStatus.COMPLETED,
+            restored.getStatus()
+    );
+}
+
+@Test
+void shouldPreserveDagHistoryAfterDeletion() {
+
+    WorkflowDefinition workflow =
+            createDagWorkflow();
+
+    workflowRepository.saveIfAbsent(workflow);
+
+    WorkflowExecution execution =
+            workflowEngine.execute(workflow);
+
+    executionRepository.save(execution);
+
+    workflowRepository.deleteById(workflow.id());
+
+    WorkflowExecution restored =
+            executionRepository.findById(
+                    execution.getExecutionId()
+            ).orElseThrow();
+
+    assertEquals(
+            workflow,
+            restored.getDefinition()
+    );
+
+    assertEquals(
+            List.of("B", "C"),
+            restored.getDefinition()
+                    .tasks().get(3).dependencies()
+    );
+}
+
+@Test
+void shouldDeleteWorkflowDependenciesAutomatically() {
+
+    WorkflowDefinition workflow =
+            createDagWorkflow();
+
+    workflowRepository.saveIfAbsent(workflow);
+    workflowRepository.deleteById(workflow.id());
+
+    Integer count = jdbcTemplate.queryForObject("""
+            SELECT COUNT(*)
+            FROM workflow_task_dependencies
+            WHERE workflow_id = ?
+            """,
+            Integer.class,
+            workflow.id()
+    );
+
+    assertEquals(0, count);
+}
+
+@Test
+void shouldPreventDuplicateExecutionDependencies() {
+
+    WorkflowDefinition workflow =
+            createDagWorkflow();
+
+    WorkflowExecution execution =
+            workflowEngine.execute(workflow);
+
+    executionRepository.save(execution);
+    executionRepository.save(execution);
+    executionRepository.save(execution);
+
+    Integer count = jdbcTemplate.queryForObject("""
+            SELECT COUNT(*)
+            FROM task_execution_dependencies
+            WHERE workflow_execution_id = ?
+            """,
+            Integer.class,
+            execution.getExecutionId()
+    );
+
+    assertEquals(4, count);
+}
+
+@Test
+void shouldRollbackInvalidDependencyInsertion() {
+
+    WorkflowDefinition workflow =
+            new WorkflowDefinition(
+                    UUID.randomUUID().toString(),
+                    "Invalid Dependency",
+                    List.of(
+                            new TaskDefinition(
+                                    "A",
+                                    "Task A",
+                                    "LOG",
+                                    List.of("UNKNOWN")
+                            )
+                    )
+            );
+
+    assertThrows(
+            DataAccessException.class,
+            () -> workflowRepository.saveIfAbsent(workflow)
+    );
+
+    assertFalse(
+            workflowRepository.existsById(workflow.id())
+    );
+}
+
+@Test
+void shouldPreserveLegacyWorkflowCompatibility() {
+
+    WorkflowDefinition workflow =
+            createWorkflow();
+
+    workflowRepository.saveIfAbsent(workflow);
+
+    WorkflowDefinition restored =
+            workflowRepository.findById(workflow.id())
+                    .orElseThrow();
+
+    assertEquals(workflow, restored);
+
+    assertTrue(
+            restored.tasks()
+                    .stream()
+                    .allMatch(task ->
+                            task.dependencies().isEmpty())
+    );
+}
+
     @Test
     void shouldConnectToPostgres() {
 

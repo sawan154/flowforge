@@ -26,22 +26,28 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.Map;
 
 @Repository
 @Profile("postgres")
 public class JdbcExecutionRepository
         implements ExecutionRepository {
 
-    private final JdbcTemplate jdbcTemplate;
-    private final ObjectMapper objectMapper;
-
-    public JdbcExecutionRepository(
-            JdbcTemplate jdbcTemplate,
-            ObjectMapper objectMapper) {
-
-        this.jdbcTemplate = jdbcTemplate;
-        this.objectMapper = objectMapper;
-    }
+         private final JdbcTemplate jdbcTemplate;
+     
+         private final ObjectMapper objectMapper;
+         
+         private final JdbcDependencyRepository dependencyRepository;
+         
+         public JdbcExecutionRepository(
+                 JdbcTemplate jdbcTemplate,
+                 ObjectMapper objectMapper,
+                 JdbcDependencyRepository dependencyRepository) {
+         
+             this.jdbcTemplate = jdbcTemplate;
+             this.objectMapper = objectMapper;
+             this.dependencyRepository = dependencyRepository;
+         }
 
     @Override
     @Transactional
@@ -131,7 +137,13 @@ public class JdbcExecutionRepository
                 """,
                 batchArguments
         );
+
+        dependencyRepository.saveExecutionDependencies(
+                 execution
+        );
     }
+
+    
 
     @Override
     @Transactional(
@@ -226,43 +238,57 @@ public class JdbcExecutionRepository
     }
 
     private List<TaskExecution> findTaskExecutions(
-            UUID workflowExecutionId) {
+        UUID workflowExecutionId) {
 
-        return jdbcTemplate.query("""
-                SELECT *
-                FROM task_executions
-                WHERE workflow_execution_id = ?
-                ORDER BY position
-                """,
-                this::mapTaskExecution,
-                workflowExecutionId
-        );
-    }
+    Map<String, List<String>> dependencies =
+            dependencyRepository
+                    .findExecutionDependencies(
+                            workflowExecutionId
+                    );
+
+    return jdbcTemplate.query("""
+            SELECT *
+            FROM task_executions
+            WHERE workflow_execution_id = ?
+            ORDER BY position
+            """,
+            (rs, rowNum) ->
+                    mapTaskExecution(rs, dependencies),
+            workflowExecutionId
+    );
+}
 
     private TaskExecution mapTaskExecution(
-            ResultSet rs,
-            int rowNum) throws SQLException {
+        ResultSet rs,
+        Map<String, List<String>> dependencies)
+        throws SQLException {
 
-        TaskDefinition definition =
-                new TaskDefinition(
-                        rs.getString("task_id"),
-                        rs.getString("task_name"),
-                        rs.getString("task_type")
-                );
+    String taskId = rs.getString("task_id");
 
-        return TaskExecution.restore(
-                rs.getObject("execution_id", UUID.class),
-                definition,
-                readInstant(rs, "created_at"),
-                TaskStatus.valueOf(
-                        rs.getString("status")
-                ),
-                readInstant(rs, "started_at"),
-                readInstant(rs, "completed_at"),
-                deserializeResult(rs.getString("result")),
-                rs.getString("error_message")
-        );
-    }
+    TaskDefinition definition =
+            new TaskDefinition(
+                    taskId,
+                    rs.getString("task_name"),
+                    rs.getString("task_type"),
+                    dependencies.getOrDefault(
+                            taskId,
+                            List.of()
+                    )
+            );
+
+    return TaskExecution.restore(
+            rs.getObject("execution_id", UUID.class),
+            definition,
+            readInstant(rs, "created_at"),
+            TaskStatus.valueOf(
+                    rs.getString("status")
+            ),
+            readInstant(rs, "started_at"),
+            readInstant(rs, "completed_at"),
+            deserializeResult(rs.getString("result")),
+            rs.getString("error_message")
+    );
+}
 
     private OffsetDateTime toDatabaseTime(
             Instant instant) {
