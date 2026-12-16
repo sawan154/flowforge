@@ -1,9 +1,9 @@
-
 package io.flowforge.api.exception;
 
 import io.flowforge.api.dto.ApiError;
 import io.flowforge.core.exception.ResourceAlreadyExistsException;
 import io.flowforge.core.exception.ResourceNotFoundException;
+import io.flowforge.core.exception.WorkflowInterruptedException;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -66,8 +66,8 @@ public final class GlobalExceptionHandler {
 
         exception.getBindingResult()
                 .getFieldErrors()
-                .forEach(error ->
-                        errors.putIfAbsent(
+                .forEach(error
+                        -> errors.putIfAbsent(
                                 error.getField(),
                                 error.getDefaultMessage()));
 
@@ -100,6 +100,19 @@ public final class GlobalExceptionHandler {
                 "Invalid parameter: " + exception.getName(),
                 request,
                 Map.of());
+    }
+
+    @ExceptionHandler(WorkflowInterruptedException.class)
+    public ResponseEntity<ApiError> handleWorkflowInterrupted(
+            WorkflowInterruptedException exception,
+            HttpServletRequest request) {
+
+        return buildError(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "Workflow execution was interrupted",
+                request,
+                Map.of()
+        );
     }
 
     private ResponseEntity<ApiError> buildError(

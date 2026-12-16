@@ -1,16 +1,17 @@
-
 package io.flowforge.api.controller;
 
 import io.flowforge.api.dto.*;
 import io.flowforge.core.model.TaskDefinition;
 import io.flowforge.core.model.WorkflowDefinition;
 import io.flowforge.service.WorkflowService;
+import io.flowforge.core.model.ExecutionMode;
 
 import jakarta.validation.Valid;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.bind.annotation.RequestParam;
 
 import java.util.List;
 
@@ -32,22 +33,22 @@ public final class WorkflowController {
             UriComponentsBuilder uriBuilder) {
 
         var tasks = request.tasks()
-        .stream()
-        .map(task -> new TaskDefinition(
-                task.id(),
-                task.name(),
-                task.type(),
-                task.dependencies()
-        ))
-        .toList();
+                .stream()
+                .map(task -> new TaskDefinition(
+                        task.id(),
+                        task.name(),
+                        task.type(),
+                        task.dependencies()
+                ))
+                .toList();
 
         var definition = new WorkflowDefinition(
                 request.id(),
                 request.name(),
                 tasks);
 
-        var workflow =
-                workflowService.createWorkflow(definition);
+        var workflow
+                = workflowService.createWorkflow(definition);
 
         var location = uriBuilder
                 .path("/api/v1/workflows/{id}")
@@ -80,12 +81,17 @@ public final class WorkflowController {
     @PostMapping("/{id}/execute")
     public ResponseEntity<WorkflowExecutionResponse> executeWorkflow(
             @PathVariable String id,
+            @RequestParam(
+                    name = "mode",
+                    defaultValue = "SEQUENTIAL"
+            ) ExecutionMode mode,
             UriComponentsBuilder uriBuilder) {
 
-        var execution =
-                workflowService.executeWorkflow(id);
+        var execution
+                = workflowService.executeWorkflow(id, mode);
 
         var location = uriBuilder
+                .replaceQuery(null)
                 .path("/api/v1/executions/{id}")
                 .buildAndExpand(execution.getExecutionId())
                 .toUri();

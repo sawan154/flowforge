@@ -1,4 +1,3 @@
-
 package io.flowforge.api;
 
 import org.junit.jupiter.api.Test;
@@ -24,11 +23,11 @@ class WorkflowApiTest {
     @LocalServerPort
     private int port;
 
-    private final HttpClient client =
-            HttpClient.newHttpClient();
+    private final HttpClient client
+            = HttpClient.newHttpClient();
 
-    private final ObjectMapper jsonMapper =
-        new ObjectMapper();        
+    private final ObjectMapper jsonMapper
+            = new ObjectMapper();
 
     private String baseUrl() {
         return "http://localhost:" + port + "/api/v1";
@@ -102,7 +101,7 @@ class WorkflowApiTest {
 
     private String dagJson(String id) {
 
-    return """
+        return """
             {
                 "id": "%s",
                 "name": "DAG Integration Workflow",
@@ -133,101 +132,101 @@ class WorkflowApiTest {
                 ]
             }
             """.formatted(id);
-}
+    }
 
-@Test
-void shouldCreateDagWorkflow() throws Exception {
+    @Test
+    void shouldCreateDagWorkflow() throws Exception {
 
-    String id = uniqueId();
+        String id = uniqueId();
 
-    var response = post(
-            "/workflows",
-            dagJson(id)
-    );
+        var response = post(
+                "/workflows",
+                dagJson(id)
+        );
 
-    assertEquals(201, response.statusCode());
+        assertEquals(201, response.statusCode());
 
-    JsonNode json =
-            jsonMapper.readTree(response.body());
+        JsonNode json
+                = jsonMapper.readTree(response.body());
 
-    assertEquals(id, json.get("id").asText());
+        assertEquals(id, json.get("id").asText());
 
-    assertEquals(4, json.get("tasks").size());
+        assertEquals(4, json.get("tasks").size());
 
-    assertEquals(
-            2,
-            json.get("tasks")
-                    .get(0)
-                    .get("dependencies")
-                    .size()
-    );
-}
+        assertEquals(
+                2,
+                json.get("tasks")
+                        .get(0)
+                        .get("dependencies")
+                        .size()
+        );
+    }
 
-@Test
-void shouldRetrieveDagDependencies() throws Exception {
+    @Test
+    void shouldRetrieveDagDependencies() throws Exception {
 
-    String id = uniqueId();
+        String id = uniqueId();
 
-    assertEquals(
-            201,
-            post("/workflows", dagJson(id)).statusCode()
-    );
+        assertEquals(
+                201,
+                post("/workflows", dagJson(id)).statusCode()
+        );
 
-    var response = get("/workflows/" + id);
+        var response = get("/workflows/" + id);
 
-    assertEquals(200, response.statusCode());
+        assertEquals(200, response.statusCode());
 
-    JsonNode json =
-            jsonMapper.readTree(response.body());
+        JsonNode json
+                = jsonMapper.readTree(response.body());
 
-    JsonNode dependencies =
-            json.get("tasks")
-                    .get(0)
-                    .get("dependencies");
+        JsonNode dependencies
+                = json.get("tasks")
+                        .get(0)
+                        .get("dependencies");
 
-    assertEquals("B", dependencies.get(0).asText());
-    assertEquals("C", dependencies.get(1).asText());
-}
+        assertEquals("B", dependencies.get(0).asText());
+        assertEquals("C", dependencies.get(1).asText());
+    }
 
-@Test
-void shouldExecuteDagWorkflow() throws Exception {
+    @Test
+    void shouldExecuteDagWorkflow() throws Exception {
 
-    String id = uniqueId();
+        String id = uniqueId();
 
-    post("/workflows", dagJson(id));
+        post("/workflows", dagJson(id));
 
-    var response = post(
-            "/workflows/" + id + "/execute",
-            ""
-    );
+        var response = post(
+                "/workflows/" + id + "/execute",
+                ""
+        );
 
-    assertEquals(201, response.statusCode());
+        assertEquals(201, response.statusCode());
 
-    JsonNode json =
-            jsonMapper.readTree(response.body());
-
-    assertEquals(
-            "COMPLETED",
-            json.get("status").asText()
-    );
-
-    assertEquals(4, json.get("tasks").size());
-
-    for (JsonNode task : json.get("tasks")) {
+        JsonNode json
+                = jsonMapper.readTree(response.body());
 
         assertEquals(
                 "COMPLETED",
-                task.get("status").asText()
+                json.get("status").asText()
         );
+
+        assertEquals(4, json.get("tasks").size());
+
+        for (JsonNode task : json.get("tasks")) {
+
+            assertEquals(
+                    "COMPLETED",
+                    task.get("status").asText()
+            );
+        }
     }
-}
 
-@Test
-void shouldRejectCircularDependencies() throws Exception {
+    @Test
+    void shouldRejectCircularDependencies() throws Exception {
 
-    String id = uniqueId();
+        String id = uniqueId();
 
-    var response = post("/workflows", """
+        var response = post("/workflows", """
             {
                 "id": "%s",
                 "name": "Circular Workflow",
@@ -248,24 +247,24 @@ void shouldRejectCircularDependencies() throws Exception {
             }
             """.formatted(id));
 
-    assertEquals(400, response.statusCode());
+        assertEquals(400, response.statusCode());
 
-    assertTrue(
-            response.body().contains(
-                    "Circular dependency detected"
-            )
-    );
+        assertTrue(
+                response.body().contains(
+                        "Circular dependency detected"
+                )
+        );
 
-    assertEquals(
-            404,
-            get("/workflows/" + id).statusCode()
-    );
-}
+        assertEquals(
+                404,
+                get("/workflows/" + id).statusCode()
+        );
+    }
 
-@Test
-void shouldRejectUnknownDependency() throws Exception {
+    @Test
+    void shouldRejectUnknownDependency() throws Exception {
 
-    var response = post("/workflows", """
+        var response = post("/workflows", """
             {
                 "id": "%s",
                 "name": "Unknown Dependency",
@@ -280,13 +279,13 @@ void shouldRejectUnknownDependency() throws Exception {
             }
             """.formatted(uniqueId()));
 
-    assertEquals(400, response.statusCode());
-}
+        assertEquals(400, response.statusCode());
+    }
 
-@Test
-void shouldRejectSelfDependency() throws Exception {
+    @Test
+    void shouldRejectSelfDependency() throws Exception {
 
-    var response = post("/workflows", """
+        var response = post("/workflows", """
             {
                 "id": "%s",
                 "name": "Self Dependency",
@@ -301,13 +300,13 @@ void shouldRejectSelfDependency() throws Exception {
             }
             """.formatted(uniqueId()));
 
-    assertEquals(400, response.statusCode());
-}
+        assertEquals(400, response.statusCode());
+    }
 
-@Test
-void shouldRejectDuplicateDependencies() throws Exception {
+    @Test
+    void shouldRejectDuplicateDependencies() throws Exception {
 
-    var response = post("/workflows", """
+        var response = post("/workflows", """
             {
                 "id": "%s",
                 "name": "Duplicate Dependencies",
@@ -327,13 +326,13 @@ void shouldRejectDuplicateDependencies() throws Exception {
             }
             """.formatted(uniqueId()));
 
-    assertEquals(400, response.statusCode());
-}
+        assertEquals(400, response.statusCode());
+    }
 
-@Test
-void shouldRejectBlankDependency() throws Exception {
+    @Test
+    void shouldRejectBlankDependency() throws Exception {
 
-    var response = post("/workflows", """
+        var response = post("/workflows", """
             {
                 "id": "%s",
                 "name": "Blank Dependency",
@@ -348,13 +347,13 @@ void shouldRejectBlankDependency() throws Exception {
             }
             """.formatted(uniqueId()));
 
-    assertEquals(400, response.statusCode());
-}
+        assertEquals(400, response.statusCode());
+    }
 
-@Test
-void shouldRejectNullDependencyElement() throws Exception {
+    @Test
+    void shouldRejectNullDependencyElement() throws Exception {
 
-    var response = post("/workflows", """
+        var response = post("/workflows", """
             {
                 "id": "%s",
                 "name": "Null Dependency",
@@ -369,79 +368,79 @@ void shouldRejectNullDependencyElement() throws Exception {
             }
             """.formatted(uniqueId()));
 
-    assertEquals(400, response.statusCode());
-}
+        assertEquals(400, response.statusCode());
+    }
 
-@Test
-void shouldPreserveLegacyWorkflowRequests()
-        throws Exception {
+    @Test
+    void shouldPreserveLegacyWorkflowRequests()
+            throws Exception {
 
-    String id = uniqueId();
+        String id = uniqueId();
 
-    var response = post(
-            "/workflows",
-            workflowJson(id)
-    );
+        var response = post(
+                "/workflows",
+                workflowJson(id)
+        );
 
-    assertEquals(201, response.statusCode());
+        assertEquals(201, response.statusCode());
 
-    JsonNode json =
-            jsonMapper.readTree(response.body());
+        JsonNode json
+                = jsonMapper.readTree(response.body());
 
-    for (JsonNode task : json.get("tasks")) {
+        for (JsonNode task : json.get("tasks")) {
+
+            assertEquals(
+                    0,
+                    task.get("dependencies").size()
+            );
+        }
+    }
+
+    @Test
+    void shouldPreserveDependenciesInExecutionHistory()
+            throws Exception {
+
+        String id = uniqueId();
+
+        post("/workflows", dagJson(id));
+
+        var execution = post(
+                "/workflows/" + id + "/execute",
+                ""
+        );
+
+        assertEquals(201, execution.statusCode());
+
+        var response = get(
+                "/workflows/" + id + "/executions"
+        );
+
+        assertEquals(200, response.statusCode());
+
+        JsonNode history
+                = jsonMapper.readTree(response.body());
+
+        assertEquals(1, history.size());
+
+        JsonNode task = history.get(0)
+                .get("tasks")
+                .get(0);
+
+        assertEquals("D", task.get("taskId").asText());
 
         assertEquals(
-                0,
+                2,
                 task.get("dependencies").size()
         );
     }
-}
 
-@Test
-void shouldPreserveDependenciesInExecutionHistory()
-        throws Exception {
+    @Test
+    void shouldPropagateDagFailureThroughApi()
+            throws Exception {
 
-    String id = uniqueId();
+        String id = uniqueId();
 
-    post("/workflows", dagJson(id));
-
-    var execution = post(
-            "/workflows/" + id + "/execute",
-            ""
-    );
-
-    assertEquals(201, execution.statusCode());
-
-    var response = get(
-            "/workflows/" + id + "/executions"
-    );
-
-    assertEquals(200, response.statusCode());
-
-    JsonNode history =
-            jsonMapper.readTree(response.body());
-
-    assertEquals(1, history.size());
-
-    JsonNode task = history.get(0)
-            .get("tasks")
-            .get(0);
-
-    assertEquals("D", task.get("taskId").asText());
-
-    assertEquals(
-            2,
-            task.get("dependencies").size()
-    );
-}
-
-@Test
-void shouldPropagateDagFailureThroughApi()
-        throws Exception {
-
-    String id = uniqueId();
-
-    var creation = post("/workflows", """
+        var creation = post("/workflows", """
             {
                 "id": "%s",
                 "name": "Failure Propagation",
@@ -473,45 +472,45 @@ void shouldPropagateDagFailureThroughApi()
             }
             """.formatted(id));
 
-    assertEquals(201, creation.statusCode());
+        assertEquals(201, creation.statusCode());
 
-    var response = post(
-            "/workflows/" + id + "/execute",
-            ""
-    );
+        var response = post(
+                "/workflows/" + id + "/execute",
+                ""
+        );
 
-    assertEquals(201, response.statusCode());
+        assertEquals(201, response.statusCode());
 
-    JsonNode json =
-            jsonMapper.readTree(response.body());
+        JsonNode json
+                = jsonMapper.readTree(response.body());
 
-    assertEquals(
-            "FAILED",
-            json.get("status").asText()
-    );
+        assertEquals(
+                "FAILED",
+                json.get("status").asText()
+        );
 
-    JsonNode tasks = json.get("tasks");
+        JsonNode tasks = json.get("tasks");
 
-    assertEquals(
-            "COMPLETED",
-            tasks.get(0).get("status").asText()
-    );
+        assertEquals(
+                "COMPLETED",
+                tasks.get(0).get("status").asText()
+        );
 
-    assertEquals(
-            "FAILED",
-            tasks.get(1).get("status").asText()
-    );
+        assertEquals(
+                "FAILED",
+                tasks.get(1).get("status").asText()
+        );
 
-    assertEquals(
-            "COMPLETED",
-            tasks.get(2).get("status").asText()
-    );
+        assertEquals(
+                "COMPLETED",
+                tasks.get(2).get("status").asText()
+        );
 
-    assertEquals(
-            "SKIPPED",
-            tasks.get(3).get("status").asText()
-    );
-}
+        assertEquals(
+                "SKIPPED",
+                tasks.get(3).get("status").asText()
+        );
+    }
 
     @Test
     void shouldCreateWorkflow() throws Exception {
@@ -723,5 +722,415 @@ void shouldPropagateDagFailureThroughApi()
 
         assertEquals(200, response.statusCode());
         assertTrue(response.body().contains(id));
+    }
+
+    @Test
+    void shouldExecuteWorkflowInSequentialMode()
+            throws Exception {
+
+        String id = uniqueId();
+
+        var creation = post(
+                "/workflows",
+                dagJson(id)
+        );
+
+        assertEquals(201, creation.statusCode());
+
+        var response = post(
+                "/workflows/" + id
+                + "/execute?mode=SEQUENTIAL",
+                ""
+        );
+
+        assertEquals(201, response.statusCode());
+
+        JsonNode json
+                = jsonMapper.readTree(response.body());
+
+        assertEquals(
+                "COMPLETED",
+                json.get("status").asText()
+        );
+
+        assertEquals(
+                4,
+                json.get("tasks").size()
+        );
+    }
+
+    @Test
+    void shouldExecuteWorkflowInParallelMode()
+            throws Exception {
+
+        String id = uniqueId();
+
+        var creation = post(
+                "/workflows",
+                dagJson(id)
+        );
+
+        assertEquals(201, creation.statusCode());
+
+        var response = post(
+                "/workflows/" + id
+                + "/execute?mode=PARALLEL",
+                ""
+        );
+
+        assertEquals(201, response.statusCode());
+
+        JsonNode json
+                = jsonMapper.readTree(response.body());
+
+        assertEquals(
+                "COMPLETED",
+                json.get("status").asText()
+        );
+
+        assertEquals(
+                4,
+                json.get("tasks").size()
+        );
+
+        for (JsonNode task : json.get("tasks")) {
+
+            assertEquals(
+                    "COMPLETED",
+                    task.get("status").asText()
+            );
+        }
+    }
+
+    @Test
+    void shouldExecuteWorkflowInAutoMode()
+            throws Exception {
+
+        String id = uniqueId();
+
+        var creation = post(
+                "/workflows",
+                dagJson(id)
+        );
+
+        assertEquals(201, creation.statusCode());
+
+        var response = post(
+                "/workflows/" + id + "/execute?mode=AUTO",
+                ""
+        );
+
+        assertEquals(201, response.statusCode());
+
+        JsonNode json
+                = jsonMapper.readTree(response.body());
+
+        assertEquals(
+                "COMPLETED",
+                json.get("status").asText()
+        );
+
+        assertEquals(
+                4,
+                json.get("tasks").size()
+        );
+    }
+
+    @Test
+    void shouldRejectInvalidExecutionMode()
+            throws Exception {
+
+        String id = uniqueId();
+
+        var creation = post(
+                "/workflows",
+                workflowJson(id)
+        );
+
+        assertEquals(201, creation.statusCode());
+
+        var response = post(
+                "/workflows/" + id + "/execute?mode=INVALID",
+                ""
+        );
+
+        assertEquals(400, response.statusCode());
+
+        assertTrue(
+                response.body().contains("Invalid parameter: mode")
+        );
+
+        var history = get(
+                "/workflows/" + id + "/executions"
+        );
+
+        assertEquals(200, history.statusCode());
+
+        assertEquals(
+                0,
+                jsonMapper.readTree(history.body()).size()
+        );
+    }
+
+    @Test
+    void shouldRejectLowercaseExecutionMode()
+            throws Exception {
+
+        String id = uniqueId();
+
+        var creation = post(
+                "/workflows",
+                workflowJson(id)
+        );
+
+        assertEquals(201, creation.statusCode());
+
+        var response = post(
+                "/workflows/" + id
+                + "/execute?mode=parallel",
+                ""
+        );
+
+        assertEquals(400, response.statusCode());
+    }
+
+    @Test
+    void shouldReturnNotFoundForMissingParallelWorkflow()
+            throws Exception {
+
+        var response = post(
+                "/workflows/" + uniqueId()
+                + "/execute?mode=PARALLEL",
+                ""
+        );
+
+        assertEquals(404, response.statusCode());
+    }
+
+    @Test
+    void shouldReturnExecutionLocationForParallelMode()
+            throws Exception {
+
+        String id = uniqueId();
+
+        var creation = post(
+                "/workflows",
+                workflowJson(id)
+        );
+
+        assertEquals(201, creation.statusCode());
+
+        var response = post(
+                "/workflows/" + id
+                + "/execute?mode=PARALLEL",
+                ""
+        );
+
+        assertEquals(201, response.statusCode());
+
+        JsonNode json
+                = jsonMapper.readTree(response.body());
+
+        String executionId
+                = json.get("executionId").asText();
+
+        String location = response.headers()
+                .firstValue("Location")
+                .orElseThrow();
+
+        URI locationUri = URI.create(location);
+
+        assertEquals(
+                "/api/v1/executions/" + executionId,
+                locationUri.getPath()
+        );
+
+        assertNull(locationUri.getQuery());
+    }
+
+    @Test
+    void shouldRetrieveParallelExecutionById()
+            throws Exception {
+
+        String id = uniqueId();
+
+        var creation = post(
+                "/workflows",
+                dagJson(id)
+        );
+
+        assertEquals(201, creation.statusCode());
+
+        var execution = post(
+                "/workflows/" + id
+                + "/execute?mode=PARALLEL",
+                ""
+        );
+
+        assertEquals(201, execution.statusCode());
+
+        JsonNode result
+                = jsonMapper.readTree(execution.body());
+
+        String executionId
+                = result.get("executionId").asText();
+
+        var response = get(
+                "/executions/" + executionId
+        );
+
+        assertEquals(200, response.statusCode());
+
+        JsonNode restored
+                = jsonMapper.readTree(response.body());
+
+        assertEquals(
+                executionId,
+                restored.get("executionId").asText()
+        );
+
+        assertEquals(
+                "COMPLETED",
+                restored.get("status").asText()
+        );
+
+        assertEquals(
+                4,
+                restored.get("tasks").size()
+        );
+    }
+
+    @Test
+    void shouldMaintainHistoryAcrossExecutionModes()
+            throws Exception {
+
+        String id = uniqueId();
+
+        var creation = post(
+                "/workflows",
+                dagJson(id)
+        );
+
+        assertEquals(201, creation.statusCode());
+
+        String[] modes = {
+            "SEQUENTIAL",
+            "PARALLEL",
+            "AUTO"
+        };
+
+        for (String mode : modes) {
+
+            var execution = post(
+                    "/workflows/" + id
+                    + "/execute?mode=" + mode,
+                    ""
+            );
+
+            assertEquals(
+                    201,
+                    execution.statusCode()
+            );
+        }
+
+        var history = get(
+                "/workflows/" + id + "/executions"
+        );
+
+        assertEquals(200, history.statusCode());
+
+        JsonNode executions
+                = jsonMapper.readTree(history.body());
+
+        assertEquals(3, executions.size());
+
+        for (JsonNode execution : executions) {
+
+            assertEquals(
+                    "COMPLETED",
+                    execution.get("status").asText()
+            );
+        }
+    }
+
+    @Test
+    void shouldContinueIndependentTasksAfterParallelFailure()
+            throws Exception {
+
+        String id = uniqueId();
+
+        var creation = post("/workflows", """
+            {
+                "id": "%s",
+                "name": "Parallel Failure Test",
+                "tasks": [
+                    {
+                        "id": "A",
+                        "name": "Start",
+                        "type": "LOG"
+                    },
+                    {
+                        "id": "B",
+                        "name": "Failing Task",
+                        "type": "UNKNOWN",
+                        "dependencies": ["A"]
+                    },
+                    {
+                        "id": "C",
+                        "name": "Independent Task",
+                        "type": "LOG",
+                        "dependencies": ["A"]
+                    },
+                    {
+                        "id": "D",
+                        "name": "Dependent Task",
+                        "type": "LOG",
+                        "dependencies": ["B"]
+                    }
+                ]
+            }
+            """.formatted(id));
+
+        assertEquals(201, creation.statusCode());
+
+        var response = post(
+                "/workflows/" + id
+                + "/execute?mode=PARALLEL",
+                ""
+        );
+
+        assertEquals(201, response.statusCode());
+
+        JsonNode json
+                = jsonMapper.readTree(response.body());
+
+        assertEquals(
+                "FAILED",
+                json.get("status").asText()
+        );
+
+        JsonNode tasks = json.get("tasks");
+
+        assertEquals(4, tasks.size());
+
+        assertEquals(
+                "COMPLETED",
+                tasks.get(0).get("status").asText()
+        );
+
+        assertEquals(
+                "FAILED",
+                tasks.get(1).get("status").asText()
+        );
+
+        assertEquals(
+                "COMPLETED",
+                tasks.get(2).get("status").asText()
+        );
+
+        assertEquals(
+                "SKIPPED",
+                tasks.get(3).get("status").asText()
+        );
     }
 }
