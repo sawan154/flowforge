@@ -1,0 +1,4 @@
+"Mode","Runs","AverageMs","MinimumMs","MaximumMs","AverageHttpMs"
+"SEQUENTIAL","5","8012.8","8010","8022","8046"
+"PARALLEL","5","2004.8","2004","2006","2033.8"
+"AUTO","5","2004.4","2003","2006","2032.2"
