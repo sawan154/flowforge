@@ -1,7 +1,6 @@
 package io.flowforge.core.concurrency;
 
-import io.flowforge.core.exception
-        .ConcurrencyLimitExceededException;
+import io.flowforge.core.exception.ConcurrencyLimitExceededException;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -23,14 +22,14 @@ public final class BoundedTaskRunner
 
     private final int maxConcurrency;
 
-    private final AtomicInteger activeTasks =
-            new AtomicInteger();
+    private final AtomicInteger activeTasks
+            = new AtomicInteger();
 
-    private final AtomicInteger peakConcurrency =
-            new AtomicInteger();
+    private final AtomicInteger peakConcurrency
+            = new AtomicInteger();
 
-    private final AtomicBoolean closed =
-            new AtomicBoolean(false);
+    private final AtomicBoolean closed
+            = new AtomicBoolean(false);
 
     public BoundedTaskRunner(int maxConcurrency) {
 
@@ -87,7 +86,7 @@ public final class BoundedTaskRunner
 
             throw new ConcurrencyLimitExceededException(
                     "Concurrency limit reached: "
-                            + maxConcurrency
+                    + maxConcurrency
             );
         }
 
@@ -172,6 +171,33 @@ public final class BoundedTaskRunner
         }
     }
 
+    public void shutdown() {
+
+        closed.set(true);
+
+        runner.shutdown();
+    }
+
+    public void shutdownNow() {
+
+        closed.set(true);
+
+        runner.shutdownNow();
+    }
+
+    public boolean awaitTermination(
+            long timeout,
+            TimeUnit unit)
+            throws InterruptedException {
+
+        return runner.awaitTermination(timeout, unit);
+    }
+
+    public boolean isTerminated() {
+
+        return runner.isTerminated();
+    }
+    
     @Override
     public void close() {
 

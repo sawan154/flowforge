@@ -21,8 +21,8 @@ public final class VirtualThreadTaskRunner
                 .name("flowforge-worker-", 0)
                 .factory();
 
-        this.executor =
-                Executors.newThreadPerTaskExecutor(factory);
+        this.executor
+                = Executors.newThreadPerTaskExecutor(factory);
     }
 
     public <T> Future<T> submit(Callable<T> task) {
@@ -93,9 +93,12 @@ public final class VirtualThreadTaskRunner
         return executor.awaitTermination(timeout, unit);
     }
 
+    public void shutdownNow() {
+        executor.shutdownNow();
+    }
+
     @Override
     public void close() {
-
         executor.close();
     }
 }

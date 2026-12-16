@@ -9,6 +9,8 @@ import io.flowforge.core.model.TaskExecution;
 import io.flowforge.core.model.TaskStatus;
 import io.flowforge.core.model.WorkflowDefinition;
 import io.flowforge.core.model.WorkflowExecution;
+import io.flowforge.core.concurrency.SharedTaskExecutor;
+import io.flowforge.config.SchedulerProperties;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,14 +29,16 @@ import java.util.concurrent.LinkedBlockingQueue;
 
 public final class ParallelDagScheduler {
 
-    private static final Logger logger =
-            LoggerFactory.getLogger(
+    private static final Logger logger
+            = LoggerFactory.getLogger(
                     ParallelDagScheduler.class
             );
 
     private final TaskExecutorRegistry registry;
 
     private final WorkflowValidator validator;
+
+    private final SharedTaskExecutor sharedExecutor;
 
     private final int maxConcurrency;
 
@@ -45,6 +49,7 @@ public final class ParallelDagScheduler {
         this.registry = Objects.requireNonNull(registry);
 
         if (maxConcurrency <= 0) {
+
             throw new IllegalArgumentException(
                     "Maximum concurrency must be positive"
             );
@@ -53,31 +58,50 @@ public final class ParallelDagScheduler {
         this.maxConcurrency = maxConcurrency;
 
         this.validator = new WorkflowValidator();
+
+        this.sharedExecutor = null;
+    }
+
+    public ParallelDagScheduler(
+            TaskExecutorRegistry registry,
+            SharedTaskExecutor sharedExecutor,
+            SchedulerProperties properties,
+            WorkflowValidator validator) {
+
+        this.registry = Objects.requireNonNull(registry);
+
+        this.sharedExecutor
+                = Objects.requireNonNull(sharedExecutor);
+
+        this.validator = Objects.requireNonNull(validator);
+
+        this.maxConcurrency
+                = properties.workflowConcurrency();
     }
 
     public WorkflowExecution execute(
             WorkflowDefinition definition)
             throws InterruptedException {
 
-        WorkflowGraph graph =
-                validator.validate(definition);
+        WorkflowGraph graph
+                = validator.validate(definition);
 
-        WorkflowExecution workflow =
-                new WorkflowExecution(definition);
+        WorkflowExecution workflow
+                = new WorkflowExecution(definition);
 
         workflow.start();
 
-        Map<String, TaskExecution> taskLookup =
-                buildTaskLookup(workflow);
+        Map<String, TaskExecution> taskLookup
+                = buildTaskLookup(workflow);
 
-        Map<String, Integer> remainingDependencies =
-                graph.copyInDegrees();
+        Map<String, Integer> remainingDependencies
+                = graph.copyInDegrees();
 
-        Deque<String> readyQueue =
-                new ArrayDeque<>(graph.getRootTasks());
+        Deque<String> readyQueue
+                = new ArrayDeque<>(graph.getRootTasks());
 
-        BlockingQueue<FutureTask<String>> completionQueue =
-                new LinkedBlockingQueue<>();
+        BlockingQueue<FutureTask<String>> completionQueue
+                = new LinkedBlockingQueue<>();
 
         List<String> failedTasks = new ArrayList<>();
 
@@ -90,19 +114,21 @@ public final class ParallelDagScheduler {
                 maxConcurrency
         );
 
-        try (var runner =
-                     new BoundedTaskRunner(maxConcurrency)) {
+        try (BoundedTaskRunner runner
+                = sharedExecutor == null
+                        ? new BoundedTaskRunner(maxConcurrency)
+                        : null) {
 
             while (processedTasks < graph.getVertexCount()) {
 
                 while (!readyQueue.isEmpty()
                         && runningTasks < maxConcurrency) {
 
-                    String taskId =
-                            readyQueue.removeFirst();
+                    String taskId
+                            = readyQueue.removeFirst();
 
-                    TaskExecution task =
-                            taskLookup.get(taskId);
+                    TaskExecution task
+                            = taskLookup.get(taskId);
 
                     if (!dependenciesSatisfied(
                             graph,
@@ -123,22 +149,31 @@ public final class ParallelDagScheduler {
                         continue;
                     }
 
-                    FutureTask<String> future =
-                            new FutureTask<>(() -> {
+                    FutureTask<String> future
+                            = new FutureTask<>(() -> {
 
                                 executeTask(task);
 
                                 return taskId;
                             });
 
-                    runner.submit(() -> {
+                    java.util.concurrent.Callable<Void> worker = () -> {
 
                         future.run();
 
                         completionQueue.add(future);
 
                         return null;
-                    });
+                    };
+
+                    if (sharedExecutor != null) {
+
+                        sharedExecutor.submit(worker);
+
+                    } else {
+
+                        runner.submit(worker);
+                    }
 
                     runningTasks++;
                 }
@@ -155,8 +190,8 @@ public final class ParallelDagScheduler {
                     );
                 }
 
-                FutureTask<String> completed =
-                        completionQueue.take();
+                FutureTask<String> completed
+                        = completionQueue.take();
 
                 String completedTaskId;
 
@@ -175,8 +210,8 @@ public final class ParallelDagScheduler {
                 runningTasks--;
                 processedTasks++;
 
-                TaskExecution completedTask =
-                        taskLookup.get(completedTaskId);
+                TaskExecution completedTask
+                        = taskLookup.get(completedTaskId);
 
                 if (completedTask.getStatus()
                         == TaskStatus.FAILED) {
@@ -210,7 +245,7 @@ public final class ParallelDagScheduler {
 
             workflow.fail(
                     "Workflow failed. Failed tasks: "
-                            + String.join(", ", failedTasks)
+                    + String.join(", ", failedTasks)
             );
         }
 
@@ -227,11 +262,11 @@ public final class ParallelDagScheduler {
     private Map<String, TaskExecution> buildTaskLookup(
             WorkflowExecution workflow) {
 
-        Map<String, TaskExecution> lookup =
-                new HashMap<>();
+        Map<String, TaskExecution> lookup
+                = new HashMap<>();
 
-        for (TaskExecution task :
-                workflow.getTaskExecutions()) {
+        for (TaskExecution task
+                : workflow.getTaskExecutions()) {
 
             lookup.put(
                     task.getDefinition().id(),
@@ -247,8 +282,8 @@ public final class ParallelDagScheduler {
             String taskId,
             Map<String, TaskExecution> taskLookup) {
 
-        for (String dependency :
-                graph.getDependencies(taskId)) {
+        for (String dependency
+                : graph.getDependencies(taskId)) {
 
             if (taskLookup.get(dependency).getStatus()
                     != TaskStatus.COMPLETED) {
@@ -266,11 +301,11 @@ public final class ParallelDagScheduler {
             Map<String, Integer> remainingDependencies,
             Deque<String> readyQueue) {
 
-        for (String dependent :
-                graph.getDependents(completedTaskId)) {
+        for (String dependent
+                : graph.getDependents(completedTaskId)) {
 
-            int remaining =
-                    remainingDependencies.compute(
+            int remaining
+                    = remainingDependencies.compute(
                             dependent,
                             (id, count) -> count - 1
                     );
@@ -279,7 +314,7 @@ public final class ParallelDagScheduler {
 
                 throw new IllegalStateException(
                         "Negative dependency count: "
-                                + dependent
+                        + dependent
                 );
             }
 
@@ -296,19 +331,19 @@ public final class ParallelDagScheduler {
 
             throw new IllegalStateException(
                     "Task already claimed: "
-                            + task.getDefinition().id()
+                    + task.getDefinition().id()
             );
         }
 
         try {
 
-            TaskExecutor executor =
-                    registry.getExecutor(
+            TaskExecutor executor
+                    = registry.getExecutor(
                             task.getDefinition().type()
                     );
 
-            Object result =
-                    executor.execute(task.getDefinition());
+            Object result
+                    = executor.execute(task.getDefinition());
 
             task.complete(result);
 
@@ -328,8 +363,8 @@ public final class ParallelDagScheduler {
 
             if (message == null || message.isBlank()) {
 
-                message =
-                        exception.getClass().getSimpleName();
+                message
+                        = exception.getClass().getSimpleName();
             }
 
             task.fail(message);
