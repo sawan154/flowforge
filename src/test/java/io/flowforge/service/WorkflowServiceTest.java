@@ -1,4 +1,3 @@
-
 package io.flowforge.service;
 
 import io.flowforge.core.engine.WorkflowEngine;
@@ -7,6 +6,9 @@ import io.flowforge.core.executor.TaskExecutorRegistry;
 import io.flowforge.core.exception.*;
 import io.flowforge.core.model.*;
 import io.flowforge.repository.memory.*;
+import io.flowforge.core.engine.ExecutionStrategySelector;
+import io.flowforge.core.engine.ParallelDagScheduler;
+import io.flowforge.core.graph.WorkflowValidator;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,12 +26,25 @@ class WorkflowServiceTest {
     void setUp() {
 
         var registry = new TaskExecutorRegistry(
-                List.of(new LogTaskExecutor()));
+                List.of(new LogTaskExecutor())
+        );
+
+        var validator = new WorkflowValidator();
+
+        var selector
+                = new ExecutionStrategySelector(validator);
+
+        var scheduler
+                = new ParallelDagScheduler(registry, 4);
 
         service = new WorkflowService(
                 new InMemoryWorkflowRepository(),
                 new InMemoryExecutionRepository(),
-                new WorkflowEngine(registry));
+                new WorkflowEngine(registry),
+                validator,
+                scheduler,
+                selector
+        );
     }
 
     private WorkflowDefinition createDefinition() {
@@ -91,8 +106,8 @@ class WorkflowServiceTest {
 
         service.createWorkflow(createDefinition());
 
-        var execution =
-                service.executeWorkflow("w1");
+        var execution
+                = service.executeWorkflow("w1");
 
         assertEquals(
                 WorkflowStatus.COMPLETED,
@@ -168,8 +183,8 @@ class WorkflowServiceTest {
 
         service.createWorkflow(definition);
 
-        var execution =
-                service.executeWorkflow("failed-workflow");
+        var execution
+                = service.executeWorkflow("failed-workflow");
 
         assertEquals(
                 WorkflowStatus.FAILED,

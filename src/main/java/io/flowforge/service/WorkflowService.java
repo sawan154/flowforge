@@ -8,8 +8,11 @@ import io.flowforge.core.model.WorkflowDefinition;
 import io.flowforge.core.model.WorkflowExecution;
 import io.flowforge.repository.ExecutionRepository;
 import io.flowforge.repository.WorkflowRepository;
+import io.flowforge.core.engine.ExecutionStrategySelector;
+import io.flowforge.core.engine.ParallelDagScheduler;
+import io.flowforge.core.exception.WorkflowInterruptedException;
+import io.flowforge.core.model.ExecutionMode;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -26,30 +29,24 @@ public class WorkflowService {
 
     private final WorkflowValidator workflowValidator;
 
-    @Autowired
+    private final ParallelDagScheduler parallelScheduler;
+
+    private final ExecutionStrategySelector strategySelector;
+
     public WorkflowService(
             WorkflowRepository workflowRepository,
             ExecutionRepository executionRepository,
             WorkflowEngine workflowEngine,
-            WorkflowValidator workflowValidator) {
+            WorkflowValidator workflowValidator,
+            ParallelDagScheduler parallelScheduler,
+            ExecutionStrategySelector strategySelector) {
 
         this.workflowRepository = workflowRepository;
         this.executionRepository = executionRepository;
         this.workflowEngine = workflowEngine;
         this.workflowValidator = workflowValidator;
-    }
-
-    public WorkflowService(
-            WorkflowRepository workflowRepository,
-            ExecutionRepository executionRepository,
-            WorkflowEngine workflowEngine) {
-
-        this(
-                workflowRepository,
-                executionRepository,
-                workflowEngine,
-                new WorkflowValidator()
-        );
+        this.parallelScheduler = parallelScheduler;
+        this.strategySelector = strategySelector;
     }
 
     public WorkflowDefinition createWorkflow(
@@ -57,14 +54,14 @@ public class WorkflowService {
 
         workflowValidator.validate(workflow);
 
-        boolean created =
-                workflowRepository.saveIfAbsent(workflow);
+        boolean created
+                = workflowRepository.saveIfAbsent(workflow);
 
         if (!created) {
 
             throw new ResourceAlreadyExistsException(
                     "Workflow already exists: "
-                            + workflow.id()
+                    + workflow.id()
             );
         }
 
@@ -74,8 +71,8 @@ public class WorkflowService {
     public WorkflowDefinition getWorkflow(String id) {
 
         return workflowRepository.findById(id)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
+                .orElseThrow(()
+                        -> new ResourceNotFoundException(
                                 "Workflow not found: " + id
                         ));
     }
@@ -87,25 +84,72 @@ public class WorkflowService {
 
     public WorkflowExecution executeWorkflow(String id) {
 
-        WorkflowDefinition definition =
-                getWorkflow(id);
+        return executeWorkflow(
+                id,
+                ExecutionMode.SEQUENTIAL
+        );
+    }
 
-        WorkflowExecution execution =
+    public WorkflowExecution executeWorkflow(
+            String id,
+            ExecutionMode requestedMode) {
+
+        WorkflowDefinition definition
+                = getWorkflow(id);
+
+        ExecutionMode resolvedMode
+                = strategySelector.select(
+                        definition,
+                        requestedMode
+                );
+
+        WorkflowExecution execution
+                = switch (resolvedMode) {
+
+            case SEQUENTIAL ->
                 workflowEngine.execute(definition);
+
+            case PARALLEL ->
+                executeParallel(definition);
+
+            case AUTO ->
+                throw new IllegalStateException(
+                        "Execution mode was not resolved"
+                );
+        };
 
         executionRepository.save(execution);
 
         return execution;
     }
 
+    private WorkflowExecution executeParallel(
+            WorkflowDefinition definition) {
+
+        try {
+
+            return parallelScheduler.execute(definition);
+
+        } catch (InterruptedException exception) {
+
+            Thread.currentThread().interrupt();
+
+            throw new WorkflowInterruptedException(
+                    "Workflow execution interrupted: "
+                    + definition.id(),
+                    exception
+            );
+        }
+    }
+
     public WorkflowExecution getExecution(
             UUID executionId) {
 
         return executionRepository.findById(executionId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
+                .orElseThrow(()
+                        -> new ResourceNotFoundException(
                                 "Execution not found: "
-                                        + executionId
+                                + executionId
                         ));
     }
 
