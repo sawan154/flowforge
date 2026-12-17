@@ -1,6 +1,5 @@
 package io.flowforge.core.engine;
 
-import io.flowforge.core.executor.TaskExecutor;
 import io.flowforge.core.executor.TaskExecutorRegistry;
 
 import io.flowforge.core.graph.TopologicalSorter;
@@ -14,7 +13,6 @@ import io.flowforge.core.model.WorkflowExecution;
 
 import io.flowforge.core.resilience.ResilientTaskExecutor;
 
-import io.flowforge.core.retry.AttemptRecorder;
 import io.flowforge.core.retry.RetryExecutor;
 
 import io.flowforge.core.timeout.TimeoutExecutor;
@@ -34,17 +32,15 @@ import java.util.Objects;
 @Service
 public final class WorkflowEngine {
 
-    private static final Logger logger =
-            LoggerFactory.getLogger(WorkflowEngine.class);
+    private static final Logger logger
+            = LoggerFactory.getLogger(WorkflowEngine.class);
 
-    private final TaskExecutorRegistry registry;
-
-    private final ResilientTaskExecutor resilientExecutor;
+    private final WorkflowTaskRunner taskRunner;
 
     private final WorkflowValidator validator;
 
-    private final TopologicalSorter sorter =
-            new TopologicalSorter();
+    private final TopologicalSorter sorter
+            = new TopologicalSorter();
 
     @Autowired
     public WorkflowEngine(
@@ -52,14 +48,9 @@ public final class WorkflowEngine {
             ResilientTaskExecutor resilientExecutor,
             WorkflowValidator validator) {
 
-        this.registry = Objects.requireNonNull(
+        this.taskRunner = new WorkflowTaskRunner(
                 registry,
-                "Task executor registry is required"
-        );
-
-        this.resilientExecutor = Objects.requireNonNull(
-                resilientExecutor,
-                "Resilient executor is required"
+                resilientExecutor
         );
 
         this.validator = Objects.requireNonNull(
@@ -84,11 +75,11 @@ public final class WorkflowEngine {
     public WorkflowExecution execute(
             WorkflowDefinition definition) {
 
-        WorkflowGraph graph =
-                validator.validate(definition);
+        WorkflowGraph graph
+                = validator.validate(definition);
 
-        WorkflowExecution workflow =
-                new WorkflowExecution(definition);
+        WorkflowExecution workflow
+                = new WorkflowExecution(definition);
 
         workflow.start();
 
@@ -123,8 +114,8 @@ public final class WorkflowEngine {
     private void executeSequentially(
             WorkflowExecution workflow) {
 
-        for (TaskExecution task :
-                workflow.getTaskExecutions()) {
+        for (TaskExecution task
+                : workflow.getTaskExecutions()) {
 
             boolean successful = executeTask(task);
 
@@ -132,9 +123,9 @@ public final class WorkflowEngine {
 
                 workflow.fail(
                         "Task failed: "
-                                + task.getDefinition().id()
-                                + " - "
-                                + task.getErrorMessage()
+                        + task.getDefinition().id()
+                        + " - "
+                        + task.getErrorMessage()
                 );
 
                 return;
@@ -148,14 +139,14 @@ public final class WorkflowEngine {
             WorkflowExecution workflow,
             WorkflowGraph graph) {
 
-        List<String> executionOrder =
-                sorter.sort(graph);
+        List<String> executionOrder
+                = sorter.sort(graph);
 
-        Map<String, TaskExecution> taskLookup =
-                new HashMap<>();
+        Map<String, TaskExecution> taskLookup
+                = new HashMap<>();
 
-        for (TaskExecution task :
-                workflow.getTaskExecutions()) {
+        for (TaskExecution task
+                : workflow.getTaskExecutions()) {
 
             taskLookup.put(
                     task.getDefinition().id(),
@@ -163,8 +154,8 @@ public final class WorkflowEngine {
             );
         }
 
-        List<String> failedTasks =
-                new ArrayList<>();
+        List<String> failedTasks
+                = new ArrayList<>();
 
         for (String taskId : executionOrder) {
 
@@ -177,11 +168,11 @@ public final class WorkflowEngine {
                 return;
             }
 
-            TaskExecution task =
-                    taskLookup.get(taskId);
+            TaskExecution task
+                    = taskLookup.get(taskId);
 
-            boolean dependenciesSatisfied =
-                    areDependenciesSatisfied(
+            boolean dependenciesSatisfied
+                    = areDependenciesSatisfied(
                             graph,
                             taskId,
                             taskLookup
@@ -211,7 +202,7 @@ public final class WorkflowEngine {
 
             workflow.fail(
                     "Workflow failed. Failed tasks: "
-                            + String.join(", ", failedTasks)
+                    + String.join(", ", failedTasks)
             );
 
             return;
@@ -225,11 +216,11 @@ public final class WorkflowEngine {
             String taskId,
             Map<String, TaskExecution> taskLookup) {
 
-        for (String dependencyId :
-                graph.getDependencies(taskId)) {
+        for (String dependencyId
+                : graph.getDependencies(taskId)) {
 
-            TaskExecution dependency =
-                    taskLookup.get(dependencyId);
+            TaskExecution dependency
+                    = taskLookup.get(dependencyId);
 
             if (dependency.getStatus()
                     != TaskStatus.COMPLETED) {
@@ -243,98 +234,6 @@ public final class WorkflowEngine {
 
     private boolean executeTask(TaskExecution task) {
 
-        task.start();
-
-        var definition = task.getDefinition();
-
-        var recorder = new AttemptRecorder();
-
-        Object result;
-
-        try {
-
-            TaskExecutor executor =
-                    registry.getExecutor(
-                            definition.type()
-                    );
-
-            var executionResult =
-                    resilientExecutor.execute(
-
-                            () -> executor.execute(
-                                    definition
-                            ),
-
-                            definition.resiliencePolicy(),
-
-                            recorder
-                    );
-
-            result = executionResult.result();
-
-        } catch (Exception exception) {
-
-            handleTaskFailure(
-                    task,
-                    recorder,
-                    exception
-            );
-
-            return false;
-        }
-
-        task.complete(
-                result,
-                recorder.snapshot()
-        );
-
-        logger.info(
-                "Task completed: id={}, attempts={}, retries={}, duration={}",
-                definition.id(),
-                task.getAttemptCount(),
-                task.getRetryCount(),
-                task.getDuration()
-        );
-
-        return true;
-    }
-
-    private void handleTaskFailure(
-            TaskExecution task,
-            AttemptRecorder recorder,
-            Exception exception) {
-
-        if (exception instanceof InterruptedException) {
-
-            Thread.currentThread().interrupt();
-        }
-
-        String message = exception.getMessage();
-
-        if (message == null || message.isBlank()) {
-
-            message = exception.getClass()
-                    .getSimpleName();
-        }
-
-        if (recorder.isEmpty()) {
-
-            task.fail(message);
-
-        } else {
-
-            task.fail(
-                    message,
-                    recorder.terminalSnapshot()
-            );
-        }
-
-        logger.error(
-                "Task failed: id={}, attempts={}, retries={}",
-                task.getDefinition().id(),
-                task.getAttemptCount(),
-                task.getRetryCount(),
-                exception
-        );
+        return taskRunner.execute(task);
     }
 }
