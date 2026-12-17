@@ -207,7 +207,8 @@ public final class TaskExecution {
                 startedAt,
                 completedAt,
                 result,
-                errorMessage
+                errorMessage,
+                attempts
         );
     }
 
