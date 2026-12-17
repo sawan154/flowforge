@@ -11,6 +11,16 @@ import io.flowforge.core.retry.JitterStrategy;
 import io.flowforge.core.timeout.TimeoutPolicy;
 import io.flowforge.core.retry.RetryAttempt;
 import io.flowforge.core.retry.FailureType;
+import io.flowforge.core.engine.ParallelDagScheduler;
+import io.flowforge.core.executor.TaskExecutor;
+import io.flowforge.core.executor.TaskExecutorRegistry;
+import io.flowforge.core.exception.RetryableTaskException;
+
+import org.junit.jupiter.api.Timeout;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -252,6 +262,171 @@ class PostgresRepositoryTest {
         );
 
         return count == null ? 0 : count;
+    }
+
+    private static final class RetryPersistenceExecutor
+            implements TaskExecutor {
+
+        private final Map<String, AtomicInteger> counters
+                = new ConcurrentHashMap<>();
+
+        @Override
+        public String getType() {
+            return "TEST";
+        }
+
+        @Override
+        public Object execute(TaskDefinition task)
+                throws Exception {
+
+            int attempt = counters.computeIfAbsent(
+                    task.id(),
+                    ignored -> new AtomicInteger()
+            ).incrementAndGet();
+
+            if (task.id().equals("B") && attempt <= 2) {
+
+                throw new RetryableTaskException(
+                        "Payment temporarily unavailable"
+                );
+            }
+
+            if (task.id().equals("C") && attempt <= 1) {
+
+                throw new RetryableTaskException(
+                        "Inventory temporarily unavailable"
+                );
+            }
+
+            return "Completed " + task.id();
+        }
+    }
+
+    private WorkflowDefinition createRetryPersistenceDag() {
+        ResiliencePolicy policy = new ResiliencePolicy(
+                new RetryPolicy(3, 10, 2.0, 100),
+                TimeoutPolicy.disabled(),
+                JitterStrategy.NONE
+        );
+
+        return new WorkflowDefinition(
+                UUID.randomUUID().toString(),
+                "Retry Persistence DAG",
+                List.of(
+                        new TaskDefinition("A", "Receive Order", "TEST", List.of(), policy),
+                        new TaskDefinition("B", "Process Payment", "TEST", List.of("A"), policy),
+                        new TaskDefinition("C", "Check Inventory", "TEST", List.of("A"), policy),
+                        new TaskDefinition("D", "Confirm Order", "TEST", List.of("B", "C"), policy)
+                )
+        );
+    }
+
+    private WorkflowExecution executeRetryPersistenceDag(
+            WorkflowDefinition definition)
+            throws InterruptedException {
+
+        TaskExecutor executor
+                = new RetryPersistenceExecutor();
+
+        TaskExecutorRegistry registry
+                = new TaskExecutorRegistry(
+                        List.of(executor)
+                );
+
+        ParallelDagScheduler scheduler
+                = new ParallelDagScheduler(
+                        registry,
+                        4
+                );
+
+        return scheduler.execute(definition);
+    }
+
+    private void assertRetryPersistenceDag(
+            WorkflowExecution execution) {
+
+        assertEquals(
+                WorkflowStatus.COMPLETED,
+                execution.getStatus()
+        );
+
+        List<TaskExecution> tasks
+                = execution.getTaskExecutions();
+
+        assertEquals(4, tasks.size());
+
+        Map<String, Integer> expectedAttempts
+                = Map.of(
+                        "A", 1,
+                        "B", 3,
+                        "C", 2,
+                        "D", 1
+                );
+
+        int totalAttempts = 0;
+
+        for (TaskExecution task : tasks) {
+
+            String taskId
+                    = task.getDefinition().id();
+
+            assertTrue(
+                    expectedAttempts.containsKey(taskId)
+            );
+
+            assertEquals(
+                    TaskStatus.COMPLETED,
+                    task.getStatus()
+            );
+
+            assertEquals(
+                    expectedAttempts.get(taskId).intValue(),
+                    task.getAttemptCount()
+            );
+
+            assertEquals(
+                    task.getAttemptCount() - 1,
+                    task.getRetryCount()
+            );
+
+            assertEquals(
+                    "Completed " + taskId,
+                    task.getResult()
+            );
+
+            assertTrue(
+                    task.getAttempts()
+                            .getLast()
+                            .successful()
+            );
+
+            List<RetryAttempt> attempts
+                    = task.getAttempts();
+
+            for (int i = 0; i < attempts.size(); i++) {
+
+                RetryAttempt attempt = attempts.get(i);
+
+                assertEquals(
+                        i + 1,
+                        attempt.attemptNumber()
+                );
+
+                if (i < attempts.size() - 1) {
+
+                    assertFalse(attempt.successful());
+
+                    assertEquals(
+                            FailureType.RETRYABLE,
+                            attempt.failureType()
+                    );
+                }
+            }
+
+            totalAttempts += task.getAttemptCount();
+        }
+
+        assertEquals(7, totalAttempts);
     }
 
     @Test
@@ -2410,6 +2585,378 @@ class PostgresRepositoryTest {
                     + constraintName
             );
         }
+    }
+
+    @Test
+    @Timeout(30)
+    void shouldPersistEngineGeneratedRetryHistory()
+            throws Exception {
+
+        WorkflowDefinition definition
+                = createRetryPersistenceDag();
+
+        assertTrue(
+                workflowRepository.saveIfAbsent(definition)
+        );
+
+        WorkflowDefinition loadedDefinition
+                = workflowRepository.findById(definition.id())
+                        .orElseThrow();
+
+        WorkflowExecution execution
+                = executeRetryPersistenceDag(loadedDefinition);
+
+        assertRetryPersistenceDag(execution);
+
+        executionRepository.save(execution);
+
+        WorkflowExecution restored
+                = executionRepository
+                        .findById(execution.getExecutionId())
+                        .orElseThrow();
+
+        assertRetryPersistenceDag(restored);
+
+        assertEquals(
+                execution.getExecutionId(),
+                restored.getExecutionId()
+        );
+
+        for (TaskExecution task
+                : restored.getTaskExecutions()) {
+
+            assertEquals(
+                    task.getAttemptCount(),
+                    countPersistedAttempts(
+                            task.getExecutionId()
+                    )
+            );
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void shouldPreserveEngineGeneratedRetryMetadata()
+            throws Exception {
+
+        WorkflowExecution execution
+                = executeRetryPersistenceDag(
+                        createRetryPersistenceDag()
+                );
+
+        WorkflowExecution restored
+                = reloadRetryExecution(execution);
+
+        TaskExecution payment
+                = restored.getTaskExecutions()
+                        .stream()
+                        .filter(task
+                                -> task.getDefinition()
+                                        .id()
+                                        .equals("B"))
+                        .findFirst()
+                        .orElseThrow();
+
+        TaskExecution inventory
+                = restored.getTaskExecutions()
+                        .stream()
+                        .filter(task
+                                -> task.getDefinition()
+                                        .id()
+                                        .equals("C"))
+                        .findFirst()
+                        .orElseThrow();
+
+        assertEquals(3, payment.getAttemptCount());
+
+        assertEquals(2, inventory.getAttemptCount());
+
+        assertEquals(
+                30L,
+                payment.getTotalRetryDelayMs()
+        );
+
+        assertEquals(
+                10L,
+                inventory.getTotalRetryDelayMs()
+        );
+
+        assertEquals(
+                10L,
+                payment.getAttempts()
+                        .get(0)
+                        .retryDelayMs()
+        );
+
+        assertEquals(
+                20L,
+                payment.getAttempts()
+                        .get(1)
+                        .retryDelayMs()
+        );
+
+        assertEquals(
+                0L,
+                payment.getAttempts()
+                        .get(2)
+                        .retryDelayMs()
+        );
+
+        assertEquals(
+                "Payment temporarily unavailable",
+                payment.getAttempts()
+                        .getFirst()
+                        .errorMessage()
+        );
+
+        assertEquals(
+                "Inventory temporarily unavailable",
+                inventory.getAttempts()
+                        .getFirst()
+                        .errorMessage()
+        );
+    }
+
+    @Test
+    @Timeout(30)
+    void shouldPreserveDependenciesAlongsideRetryHistory()
+            throws Exception {
+
+        WorkflowDefinition definition
+                = createRetryPersistenceDag();
+
+        WorkflowExecution execution
+                = executeRetryPersistenceDag(definition);
+
+        WorkflowExecution restored
+                = reloadRetryExecution(execution);
+
+        assertEquals(
+                definition.tasks(),
+                restored.getDefinition().tasks()
+        );
+
+        for (TaskExecution task
+                : restored.getTaskExecutions()) {
+
+            TaskDefinition original
+                    = definition.tasks()
+                            .stream()
+                            .filter(candidate
+                                    -> candidate.id().equals(
+                                            task.getDefinition().id()
+                                    ))
+                            .findFirst()
+                            .orElseThrow();
+
+            assertEquals(
+                    original.dependencies(),
+                    task.getDefinition().dependencies()
+            );
+
+            assertEquals(
+                    original.resiliencePolicy(),
+                    task.getDefinition().resiliencePolicy()
+            );
+        }
+
+        assertRetryPersistenceDag(restored);
+    }
+
+    @Test
+    @Timeout(60)
+    void shouldIsolateConcurrentRetryPersistence()
+            throws Exception {
+
+        WorkflowDefinition definition
+                = createRetryPersistenceDag();
+
+        assertTrue(
+                workflowRepository.saveIfAbsent(definition)
+        );
+
+        int executionCount = 8;
+
+        CountDownLatch ready
+                = new CountDownLatch(executionCount);
+
+        CountDownLatch start
+                = new CountDownLatch(1);
+
+        List<Future<UUID>> futures
+                = new ArrayList<>();
+
+        Set<UUID> workflowExecutionIds
+                = new HashSet<>();
+
+        Set<UUID> taskExecutionIds
+                = new HashSet<>();
+
+        try (ExecutorService pool
+                = Executors.newVirtualThreadPerTaskExecutor()) {
+
+            for (int i = 0; i < executionCount; i++) {
+
+                futures.add(pool.submit(() -> {
+
+                    ready.countDown();
+
+                    if (!start.await(10, TimeUnit.SECONDS)) {
+
+                        throw new IllegalStateException(
+                                "Start signal timed out"
+                        );
+                    }
+
+                    WorkflowExecution execution
+                            = executeRetryPersistenceDag(
+                                    definition
+                            );
+
+                    executionRepository.save(execution);
+
+                    return execution.getExecutionId();
+                }));
+            }
+
+            try {
+
+                assertTrue(
+                        ready.await(10, TimeUnit.SECONDS)
+                );
+
+            } finally {
+
+                start.countDown();
+            }
+
+            for (Future<UUID> future : futures) {
+
+                UUID executionId
+                        = future.get(30, TimeUnit.SECONDS);
+
+                assertTrue(
+                        workflowExecutionIds.add(executionId),
+                        "Duplicate workflow execution ID"
+                );
+            }
+        }
+
+        assertEquals(
+                executionCount,
+                workflowExecutionIds.size()
+        );
+
+        List<WorkflowExecution> restoredExecutions
+                = executionRepository.findByWorkflowId(
+                        definition.id()
+                );
+
+        assertEquals(
+                executionCount,
+                restoredExecutions.size()
+        );
+
+        int totalAttempts = 0;
+
+        for (WorkflowExecution execution
+                : restoredExecutions) {
+
+            assertTrue(
+                    workflowExecutionIds.remove(
+                            execution.getExecutionId()
+                    )
+            );
+
+            assertRetryPersistenceDag(execution);
+
+            for (TaskExecution task
+                    : execution.getTaskExecutions()) {
+
+                assertTrue(
+                        taskExecutionIds.add(
+                                task.getExecutionId()
+                        ),
+                        "Duplicate task execution ID"
+                );
+
+                totalAttempts += task.getAttemptCount();
+            }
+        }
+
+        assertTrue(workflowExecutionIds.isEmpty());
+
+        assertEquals(32, taskExecutionIds.size());
+
+        assertEquals(56, totalAttempts);
+
+        Integer databaseAttempts
+                = jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM task_execution_attempts a
+                    JOIN task_executions t
+                        ON a.task_execution_id =
+                           t.execution_id
+                    JOIN workflow_executions w
+                        ON t.workflow_execution_id =
+                           w.execution_id
+                    WHERE w.workflow_id = ?
+                    """,
+                        Integer.class,
+                        definition.id()
+                );
+
+        assertEquals(56, databaseAttempts);
+    }
+
+    @Test
+    @Timeout(30)
+    void shouldPreserveMultiTaskHistoryOnRepeatedSaves()
+            throws Exception {
+
+        WorkflowExecution execution
+                = executeRetryPersistenceDag(
+                        createRetryPersistenceDag()
+                );
+
+        for (int i = 0; i < 5; i++) {
+
+            executionRepository.save(execution);
+        }
+
+        WorkflowExecution restored
+                = executionRepository
+                        .findById(execution.getExecutionId())
+                        .orElseThrow();
+
+        assertRetryPersistenceDag(restored);
+
+        Integer taskCount
+                = jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM task_executions
+                    WHERE workflow_execution_id = ?
+                    """,
+                        Integer.class,
+                        execution.getExecutionId()
+                );
+
+        Integer attemptCount
+                = jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM task_execution_attempts a
+                    JOIN task_executions t
+                        ON a.task_execution_id =
+                           t.execution_id
+                    WHERE t.workflow_execution_id = ?
+                    """,
+                        Integer.class,
+                        execution.getExecutionId()
+                );
+
+        assertEquals(4, taskCount);
+
+        assertEquals(7, attemptCount);
     }
 
 }
