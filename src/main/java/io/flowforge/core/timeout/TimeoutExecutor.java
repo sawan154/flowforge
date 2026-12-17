@@ -1,7 +1,5 @@
 package io.flowforge.core.timeout;
 
-import io.flowforge.core.exception.TaskTimeoutException;
-
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -10,6 +8,9 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import io.flowforge.core.exception.TaskTimeoutException;
 
 public final class TimeoutExecutor {
 
@@ -69,11 +70,31 @@ public final class TimeoutExecutor {
             );
         }
 
+        AtomicBoolean released = new AtomicBoolean(false);
+
+        Runnable releaseOnce = () -> {
+
+            if (released.compareAndSet(false, true)) {
+                permits.release();
+            }
+        };
+
         FutureTask<T> future;
 
         try {
 
-            future = new FutureTask<>(operation);
+            future = new FutureTask<>(() -> {
+
+                try {
+
+                    return operation.call();
+
+                } finally {
+
+                    // Release capacity before publishing the outcome.
+                    releaseOnce.run();
+                }
+            });
 
             Thread.ofVirtual()
                     .name("flowforge-timeout-worker")
@@ -85,13 +106,14 @@ public final class TimeoutExecutor {
 
                         } finally {
 
-                            permits.release();
+                            // Handles cancellation before execution starts.
+                            releaseOnce.run();
                         }
                     });
 
         } catch (RuntimeException | Error failure) {
 
-            permits.release();
+            releaseOnce.run();
 
             throw failure;
         }
