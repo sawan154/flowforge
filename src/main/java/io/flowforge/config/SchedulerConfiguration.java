@@ -4,6 +4,7 @@ import io.flowforge.core.concurrency.SharedTaskExecutor;
 import io.flowforge.core.engine.ParallelDagScheduler;
 import io.flowforge.core.executor.TaskExecutorRegistry;
 import io.flowforge.core.graph.WorkflowValidator;
+import io.flowforge.core.resilience.ResilientTaskExecutor;
 
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -25,13 +26,15 @@ public class SchedulerConfiguration {
             TaskExecutorRegistry registry,
             SharedTaskExecutor sharedExecutor,
             SchedulerProperties properties,
-            WorkflowValidator validator) {
+            WorkflowValidator validator,
+            ResilientTaskExecutor resilientExecutor) {
 
         return new ParallelDagScheduler(
                 registry,
                 sharedExecutor,
                 properties,
-                validator
+                validator,
+                resilientExecutor
         );
     }
 }

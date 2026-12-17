@@ -1,7 +1,6 @@
 package io.flowforge.core.engine;
 
 import io.flowforge.core.concurrency.BoundedTaskRunner;
-import io.flowforge.core.executor.TaskExecutor;
 import io.flowforge.core.executor.TaskExecutorRegistry;
 import io.flowforge.core.graph.WorkflowGraph;
 import io.flowforge.core.graph.WorkflowValidator;
@@ -10,6 +9,9 @@ import io.flowforge.core.model.TaskStatus;
 import io.flowforge.core.model.WorkflowDefinition;
 import io.flowforge.core.model.WorkflowExecution;
 import io.flowforge.core.concurrency.SharedTaskExecutor;
+import io.flowforge.core.resilience.ResilientTaskExecutor;
+import io.flowforge.core.retry.RetryExecutor;
+import io.flowforge.core.timeout.TimeoutExecutor;
 import io.flowforge.config.SchedulerProperties;
 
 import org.slf4j.Logger;
@@ -34,7 +36,7 @@ public final class ParallelDagScheduler {
                     ParallelDagScheduler.class
             );
 
-    private final TaskExecutorRegistry registry;
+    private final WorkflowTaskRunner taskRunner;
 
     private final WorkflowValidator validator;
 
@@ -45,8 +47,6 @@ public final class ParallelDagScheduler {
     public ParallelDagScheduler(
             TaskExecutorRegistry registry,
             int maxConcurrency) {
-
-        this.registry = Objects.requireNonNull(registry);
 
         if (maxConcurrency <= 0) {
 
@@ -60,6 +60,14 @@ public final class ParallelDagScheduler {
         this.validator = new WorkflowValidator();
 
         this.sharedExecutor = null;
+
+        this.taskRunner = new WorkflowTaskRunner(
+                Objects.requireNonNull(registry),
+                new ResilientTaskExecutor(
+                        new RetryExecutor(),
+                        new TimeoutExecutor(maxConcurrency)
+                )
+        );
     }
 
     public ParallelDagScheduler(
@@ -68,15 +76,45 @@ public final class ParallelDagScheduler {
             SchedulerProperties properties,
             WorkflowValidator validator) {
 
-        this.registry = Objects.requireNonNull(registry);
+        this(
+                registry,
+                sharedExecutor,
+                properties,
+                validator,
+                new ResilientTaskExecutor(
+                        new RetryExecutor(),
+                        new TimeoutExecutor(
+                                properties.workflowConcurrency()
+                        )
+                )
+        );
+    }
 
-        this.sharedExecutor
-                = Objects.requireNonNull(sharedExecutor);
+    public ParallelDagScheduler(
+            TaskExecutorRegistry registry,
+            SharedTaskExecutor sharedExecutor,
+            SchedulerProperties properties,
+            WorkflowValidator validator,
+            ResilientTaskExecutor resilientExecutor) {
 
-        this.validator = Objects.requireNonNull(validator);
+        this.sharedExecutor = Objects.requireNonNull(
+                sharedExecutor,
+                "Shared executor is required"
+        );
+
+        this.validator = Objects.requireNonNull(
+                validator,
+                "Workflow validator is required"
+        );
 
         this.maxConcurrency
-                = properties.workflowConcurrency();
+                = Objects.requireNonNull(properties)
+                        .workflowConcurrency();
+
+        this.taskRunner = new WorkflowTaskRunner(
+                registry,
+                resilientExecutor
+        );
     }
 
     public WorkflowExecution execute(
@@ -327,53 +365,6 @@ public final class ParallelDagScheduler {
 
     private void executeTask(TaskExecution task) {
 
-        if (!task.tryStart()) {
-
-            throw new IllegalStateException(
-                    "Task already claimed: "
-                    + task.getDefinition().id()
-            );
-        }
-
-        try {
-
-            TaskExecutor executor
-                    = registry.getExecutor(
-                            task.getDefinition().type()
-                    );
-
-            Object result
-                    = executor.execute(task.getDefinition());
-
-            task.complete(result);
-
-            logger.info(
-                    "Parallel task completed: id={}, thread={}",
-                    task.getDefinition().id(),
-                    Thread.currentThread().getName()
-            );
-
-        } catch (Exception exception) {
-
-            if (exception instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-
-            String message = exception.getMessage();
-
-            if (message == null || message.isBlank()) {
-
-                message
-                        = exception.getClass().getSimpleName();
-            }
-
-            task.fail(message);
-
-            logger.error(
-                    "Parallel task failed: id={}",
-                    task.getDefinition().id(),
-                    exception
-            );
-        }
+        taskRunner.execute(task);
     }
 }
