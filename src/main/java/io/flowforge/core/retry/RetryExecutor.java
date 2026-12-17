@@ -3,11 +3,7 @@ package io.flowforge.core.retry;
 import io.flowforge.core.exception.RetryExhaustedException;
 
 import java.time.Instant;
-
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
-
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 
@@ -55,6 +51,21 @@ public final class RetryExecutor {
             JitterStrategy jitterStrategy)
             throws Exception {
 
+        return execute(
+                operation,
+                policy,
+                jitterStrategy,
+                new AttemptRecorder()
+        );
+    }
+
+    public <T> RetryResult<T> execute(
+            Callable<T> operation,
+            RetryPolicy policy,
+            JitterStrategy jitterStrategy,
+            AttemptRecorder recorder)
+            throws Exception {
+
         Objects.requireNonNull(
                 operation,
                 "Operation is required"
@@ -70,8 +81,17 @@ public final class RetryExecutor {
                 "Jitter strategy is required"
         );
 
-        List<RetryAttempt> attempts =
-                new ArrayList<>();
+        Objects.requireNonNull(
+                recorder,
+                "Attempt recorder is required"
+        );
+
+        if (!recorder.isEmpty()) {
+
+            throw new IllegalArgumentException(
+                    "A fresh attempt recorder is required"
+            );
+        }
 
         for (int attempt = 1;
              attempt <= policy.maxAttempts();
@@ -107,7 +127,7 @@ public final class RetryExecutor {
                         )
                         : 0;
 
-                attempts.add(
+                recorder.record(
                         new RetryAttempt(
                                 attempt,
                                 startedAt,
@@ -168,7 +188,7 @@ public final class RetryExecutor {
                             "Retry attempts exhausted after "
                                     + attempt + " attempts",
                             failure,
-                            attempts
+                            recorder.snapshot()
                     );
                 }
 
@@ -177,7 +197,7 @@ public final class RetryExecutor {
                 continue;
             }
 
-            attempts.add(
+            recorder.record(
                     new RetryAttempt(
                             attempt,
                             startedAt,
@@ -191,7 +211,7 @@ public final class RetryExecutor {
 
             return new RetryResult<>(
                     result,
-                    attempts
+                    recorder.snapshot()
             );
         }
 

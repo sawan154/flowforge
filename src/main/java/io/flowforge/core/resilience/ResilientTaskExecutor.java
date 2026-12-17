@@ -1,12 +1,13 @@
 package io.flowforge.core.resilience;
 
+import io.flowforge.core.retry.AttemptRecorder;
+import io.flowforge.core.retry.ExceptionClassifier;
 import io.flowforge.core.retry.RetryAttempt;
 import io.flowforge.core.retry.RetryExecutor;
 import io.flowforge.core.retry.RetryResult;
 import io.flowforge.core.timeout.TimeoutExecutor;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 
@@ -15,6 +16,9 @@ public final class ResilientTaskExecutor {
     private final RetryExecutor retryExecutor;
 
     private final TimeoutExecutor timeoutExecutor;
+
+    private final ExceptionClassifier classifier =
+            new ExceptionClassifier();
 
     public ResilientTaskExecutor(
             RetryExecutor retryExecutor,
@@ -36,6 +40,19 @@ public final class ResilientTaskExecutor {
             ResiliencePolicy policy)
             throws Exception {
 
+        return execute(
+                operation,
+                policy,
+                new AttemptRecorder()
+        );
+    }
+
+    public <T> RetryResult<T> execute(
+            Callable<T> operation,
+            ResiliencePolicy policy,
+            AttemptRecorder recorder)
+            throws Exception {
+
         Objects.requireNonNull(
                 operation,
                 "Operation is required"
@@ -46,11 +63,31 @@ public final class ResilientTaskExecutor {
                 "Resilience policy is required"
         );
 
+        Objects.requireNonNull(
+                recorder,
+                "Attempt recorder is required"
+        );
+
+        if (!recorder.isEmpty()) {
+
+            throw new IllegalArgumentException(
+                    "A fresh attempt recorder is required"
+            );
+        }
+
+        if (Thread.currentThread().isInterrupted()) {
+
+            throw new InterruptedException(
+                    "Thread interrupted before execution"
+            );
+        }
+
         if (!policy.retriesEnabled()) {
 
             return executeOnce(
                     operation,
-                    policy
+                    policy,
+                    recorder
             );
         }
 
@@ -63,13 +100,16 @@ public final class ResilientTaskExecutor {
 
                 policy.retryPolicy(),
 
-                policy.jitterStrategy()
+                policy.jitterStrategy(),
+
+                recorder
         );
     }
 
     private <T> RetryResult<T> executeOnce(
             Callable<T> operation,
-            ResiliencePolicy policy)
+            ResiliencePolicy policy,
+            AttemptRecorder recorder)
             throws Exception {
 
         Instant startedAt = Instant.now();
@@ -83,33 +123,56 @@ public final class ResilientTaskExecutor {
                     policy.timeoutPolicy()
             );
 
-        } catch (InterruptedException exception) {
+        } catch (Exception failure) {
 
-            Thread.currentThread().interrupt();
+            var failureType =
+                    classifier.classify(failure);
 
-            throw exception;
+            recorder.record(
+                    new RetryAttempt(
+                            1,
+                            startedAt,
+                            completionTime(startedAt),
+                            false,
+                            failureType,
+                            failure.getMessage(),
+                            0
+                    )
+            );
+
+            if (failureType ==
+                    io.flowforge.core.retry.FailureType.INTERRUPTED) {
+
+                Thread.currentThread().interrupt();
+            }
+
+            throw failure;
         }
 
-        Instant completedAt = Instant.now();
-
-        if (completedAt.isBefore(startedAt)) {
-
-            completedAt = startedAt;
-        }
-
-        var attempt = new RetryAttempt(
-                1,
-                startedAt,
-                completedAt,
-                true,
-                null,
-                null,
-                0
+        recorder.record(
+                new RetryAttempt(
+                        1,
+                        startedAt,
+                        completionTime(startedAt),
+                        true,
+                        null,
+                        null,
+                        0
+                )
         );
 
         return new RetryResult<>(
                 result,
-                List.of(attempt)
+                recorder.snapshot()
         );
+    }
+
+    private Instant completionTime(Instant startedAt) {
+
+        Instant now = Instant.now();
+
+        return now.isBefore(startedAt)
+                ? startedAt
+                : now;
     }
 }
