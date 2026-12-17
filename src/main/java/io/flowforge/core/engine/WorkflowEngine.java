@@ -2,22 +2,34 @@ package io.flowforge.core.engine;
 
 import io.flowforge.core.executor.TaskExecutor;
 import io.flowforge.core.executor.TaskExecutorRegistry;
+
 import io.flowforge.core.graph.TopologicalSorter;
 import io.flowforge.core.graph.WorkflowGraph;
 import io.flowforge.core.graph.WorkflowValidator;
+
 import io.flowforge.core.model.TaskExecution;
 import io.flowforge.core.model.TaskStatus;
 import io.flowforge.core.model.WorkflowDefinition;
 import io.flowforge.core.model.WorkflowExecution;
 
+import io.flowforge.core.resilience.ResilientTaskExecutor;
+
+import io.flowforge.core.retry.AttemptRecorder;
+import io.flowforge.core.retry.RetryExecutor;
+
+import io.flowforge.core.timeout.TimeoutExecutor;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 public final class WorkflowEngine {
@@ -27,14 +39,46 @@ public final class WorkflowEngine {
 
     private final TaskExecutorRegistry registry;
 
-    private final WorkflowValidator validator =
-            new WorkflowValidator();
+    private final ResilientTaskExecutor resilientExecutor;
+
+    private final WorkflowValidator validator;
 
     private final TopologicalSorter sorter =
             new TopologicalSorter();
 
+    @Autowired
+    public WorkflowEngine(
+            TaskExecutorRegistry registry,
+            ResilientTaskExecutor resilientExecutor,
+            WorkflowValidator validator) {
+
+        this.registry = Objects.requireNonNull(
+                registry,
+                "Task executor registry is required"
+        );
+
+        this.resilientExecutor = Objects.requireNonNull(
+                resilientExecutor,
+                "Resilient executor is required"
+        );
+
+        this.validator = Objects.requireNonNull(
+                validator,
+                "Workflow validator is required"
+        );
+    }
+
+    // Compatibility constructor for existing standalone tests.
     public WorkflowEngine(TaskExecutorRegistry registry) {
-        this.registry = registry;
+
+        this(
+                registry,
+                new ResilientTaskExecutor(
+                        new RetryExecutor(),
+                        new TimeoutExecutor(16)
+                ),
+                new WorkflowValidator()
+        );
     }
 
     public WorkflowExecution execute(
@@ -60,7 +104,10 @@ public final class WorkflowEngine {
 
         } else {
 
-            executeUsingDependencies(workflow, graph);
+            executeUsingDependencies(
+                    workflow,
+                    graph
+            );
         }
 
         logger.info(
@@ -121,6 +168,15 @@ public final class WorkflowEngine {
 
         for (String taskId : executionOrder) {
 
+            if (Thread.currentThread().isInterrupted()) {
+
+                workflow.fail(
+                        "Workflow execution interrupted"
+                );
+
+                return;
+            }
+
             TaskExecution task =
                     taskLookup.get(taskId);
 
@@ -146,6 +202,7 @@ public final class WorkflowEngine {
             boolean successful = executeTask(task);
 
             if (!successful) {
+
                 failedTasks.add(taskId);
             }
         }
@@ -188,49 +245,96 @@ public final class WorkflowEngine {
 
         task.start();
 
+        var definition = task.getDefinition();
+
+        var recorder = new AttemptRecorder();
+
+        Object result;
+
         try {
 
             TaskExecutor executor =
                     registry.getExecutor(
-                            task.getDefinition().type()
+                            definition.type()
                     );
 
-            Object result =
-                    executor.execute(task.getDefinition());
+            var executionResult =
+                    resilientExecutor.execute(
 
-            task.complete(result);
+                            () -> executor.execute(
+                                    definition
+                            ),
 
-            logger.info(
-                    "Task completed: id={}, duration={}",
-                    task.getDefinition().id(),
-                    task.getDuration()
-            );
+                            definition.resiliencePolicy(),
 
-            return true;
+                            recorder
+                    );
+
+            result = executionResult.result();
 
         } catch (Exception exception) {
 
-            if (exception instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-
-            String message = exception.getMessage();
-
-            if (message == null || message.isBlank()) {
-
-                message = exception.getClass()
-                        .getSimpleName();
-            }
-
-            task.fail(message);
-
-            logger.error(
-                    "Task failed: id={}",
-                    task.getDefinition().id(),
+            handleTaskFailure(
+                    task,
+                    recorder,
                     exception
             );
 
             return false;
         }
+
+        task.complete(
+                result,
+                recorder.snapshot()
+        );
+
+        logger.info(
+                "Task completed: id={}, attempts={}, retries={}, duration={}",
+                definition.id(),
+                task.getAttemptCount(),
+                task.getRetryCount(),
+                task.getDuration()
+        );
+
+        return true;
+    }
+
+    private void handleTaskFailure(
+            TaskExecution task,
+            AttemptRecorder recorder,
+            Exception exception) {
+
+        if (exception instanceof InterruptedException) {
+
+            Thread.currentThread().interrupt();
+        }
+
+        String message = exception.getMessage();
+
+        if (message == null || message.isBlank()) {
+
+            message = exception.getClass()
+                    .getSimpleName();
+        }
+
+        if (recorder.isEmpty()) {
+
+            task.fail(message);
+
+        } else {
+
+            task.fail(
+                    message,
+                    recorder.terminalSnapshot()
+            );
+        }
+
+        logger.error(
+                "Task failed: id={}, attempts={}, retries={}",
+                task.getDefinition().id(),
+                task.getAttemptCount(),
+                task.getRetryCount(),
+                exception
+        );
     }
 }

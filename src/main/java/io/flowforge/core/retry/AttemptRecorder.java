@@ -6,8 +6,8 @@ import java.util.Objects;
 
 public final class AttemptRecorder {
 
-    private final List<RetryAttempt> attempts =
-            new ArrayList<>();
+    private final List<RetryAttempt> attempts
+            = new ArrayList<>();
 
     public synchronized void record(
             RetryAttempt attempt) {
@@ -23,9 +23,9 @@ public final class AttemptRecorder {
 
             throw new IllegalArgumentException(
                     "Expected attempt number "
-                            + expectedNumber
-                            + " but received "
-                            + attempt.attemptNumber()
+                    + expectedNumber
+                    + " but received "
+                    + attempt.attemptNumber()
             );
         }
 
@@ -80,5 +80,38 @@ public final class AttemptRecorder {
         return attempts.stream()
                 .mapToLong(RetryAttempt::retryDelayMs)
                 .sum();
+    }
+
+    public synchronized List<RetryAttempt> terminalSnapshot() {
+
+        if (attempts.isEmpty()) {
+
+            return List.of();
+        }
+
+        RetryAttempt last = attempts.getLast();
+
+        if (last.retryDelayMs() == 0) {
+
+            return List.copyOf(attempts);
+        }
+
+        List<RetryAttempt> terminal
+                = new ArrayList<>(attempts);
+
+        terminal.set(
+                terminal.size() - 1,
+                new RetryAttempt(
+                        last.attemptNumber(),
+                        last.startedAt(),
+                        last.completedAt(),
+                        last.successful(),
+                        last.failureType(),
+                        last.errorMessage(),
+                        0
+                )
+        );
+
+        return List.copyOf(terminal);
     }
 }
