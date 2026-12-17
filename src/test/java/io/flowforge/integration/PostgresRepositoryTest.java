@@ -5,6 +5,10 @@ import io.flowforge.repository.WorkflowRepository;
 import io.flowforge.repository.ExecutionRepository;
 import io.flowforge.core.engine.WorkflowEngine;
 import io.flowforge.service.WorkflowService;
+import io.flowforge.core.resilience.ResiliencePolicy;
+import io.flowforge.core.retry.RetryPolicy;
+import io.flowforge.core.retry.JitterStrategy;
+import io.flowforge.core.timeout.TimeoutPolicy;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1485,6 +1489,365 @@ class PostgresRepositoryTest {
                 );
             }
         }
+    }
+
+    private WorkflowDefinition createResilientWorkflow(
+            ResiliencePolicy policy) {
+
+        return new WorkflowDefinition(
+                UUID.randomUUID().toString(),
+                "Resilient Workflow",
+                List.of(
+                        new TaskDefinition(
+                                "A",
+                                "Process Order",
+                                "LOG",
+                                List.of(),
+                                policy
+                        )
+                )
+        );
+    }
+
+    @Test
+    void shouldPersistCustomResiliencePolicy() {
+
+        ResiliencePolicy policy
+                = new ResiliencePolicy(
+                        new RetryPolicy(
+                                5,
+                                250,
+                                2.5,
+                                15000
+                        ),
+                        TimeoutPolicy.ofMillis(5000),
+                        JitterStrategy.FULL
+                );
+
+        WorkflowDefinition workflow
+                = createResilientWorkflow(policy);
+
+        assertTrue(
+                workflowRepository.saveIfAbsent(workflow)
+        );
+
+        WorkflowDefinition restored
+                = workflowRepository.findById(workflow.id())
+                        .orElseThrow();
+
+        assertEquals(
+                policy,
+                restored.tasks().getFirst().resiliencePolicy()
+        );
+    }
+
+    @Test
+    void shouldPersistDisabledResiliencePolicy() {
+
+        WorkflowDefinition workflow
+                = createResilientWorkflow(
+                        ResiliencePolicy.disabled()
+                );
+
+        workflowRepository.saveIfAbsent(workflow);
+
+        WorkflowDefinition restored
+                = workflowRepository.findById(workflow.id())
+                        .orElseThrow();
+
+        assertEquals(
+                ResiliencePolicy.disabled(),
+                restored.tasks().getFirst().resiliencePolicy()
+        );
+    }
+
+    @Test
+    void shouldPersistDefaultResiliencePolicy() {
+
+        WorkflowDefinition workflow
+                = createResilientWorkflow(
+                        ResiliencePolicy.defaultPolicy()
+                );
+
+        workflowRepository.saveIfAbsent(workflow);
+
+        WorkflowDefinition restored
+                = workflowRepository.findById(workflow.id())
+                        .orElseThrow();
+
+        assertEquals(
+                ResiliencePolicy.defaultPolicy(),
+                restored.tasks().getFirst().resiliencePolicy()
+        );
+    }
+
+    @Test
+    void shouldPersistAllJitterStrategies() {
+
+        for (JitterStrategy strategy
+                : JitterStrategy.values()) {
+
+            ResiliencePolicy policy
+                    = new ResiliencePolicy(
+                            RetryPolicy.defaultPolicy(),
+                            TimeoutPolicy.ofMillis(5000),
+                            strategy
+                    );
+
+            WorkflowDefinition workflow
+                    = createResilientWorkflow(policy);
+
+            workflowRepository.saveIfAbsent(workflow);
+
+            WorkflowDefinition restored
+                    = workflowRepository.findById(workflow.id())
+                            .orElseThrow();
+
+            assertEquals(
+                    strategy,
+                    restored.tasks()
+                            .getFirst()
+                            .resiliencePolicy()
+                            .jitterStrategy()
+            );
+        }
+    }
+
+    @Test
+    void shouldPersistMaximumPolicyValues() {
+
+        ResiliencePolicy policy
+                = new ResiliencePolicy(
+                        new RetryPolicy(
+                                10,
+                                300000,
+                                10.0,
+                                300000
+                        ),
+                        TimeoutPolicy.ofMillis(3600000),
+                        JitterStrategy.EQUAL
+                );
+
+        WorkflowDefinition workflow
+                = createResilientWorkflow(policy);
+
+        workflowRepository.saveIfAbsent(workflow);
+
+        WorkflowDefinition restored
+                = workflowRepository.findById(workflow.id())
+                        .orElseThrow();
+
+        assertEquals(
+                policy,
+                restored.tasks().getFirst().resiliencePolicy()
+        );
+    }
+
+    @Test
+    void shouldPersistTimeoutWithoutRetries() {
+
+        ResiliencePolicy policy
+                = new ResiliencePolicy(
+                        RetryPolicy.noRetries(),
+                        TimeoutPolicy.ofMillis(7500),
+                        JitterStrategy.NONE
+                );
+
+        WorkflowDefinition workflow
+                = createResilientWorkflow(policy);
+
+        workflowRepository.saveIfAbsent(workflow);
+
+        WorkflowDefinition restored
+                = workflowRepository.findById(workflow.id())
+                        .orElseThrow();
+
+        assertEquals(
+                policy,
+                restored.tasks().getFirst().resiliencePolicy()
+        );
+    }
+
+    @Test
+    void shouldPersistRetriesWithoutTimeout() {
+
+        ResiliencePolicy policy
+                = new ResiliencePolicy(
+                        new RetryPolicy(
+                                4,
+                                100,
+                                2.0,
+                                5000
+                        ),
+                        TimeoutPolicy.disabled(),
+                        JitterStrategy.FULL
+                );
+
+        WorkflowDefinition workflow
+                = createResilientWorkflow(policy);
+
+        workflowRepository.saveIfAbsent(workflow);
+
+        WorkflowDefinition restored
+                = workflowRepository.findById(workflow.id())
+                        .orElseThrow();
+
+        assertEquals(
+                policy,
+                restored.tasks().getFirst().resiliencePolicy()
+        );
+    }
+
+    @Test
+    void shouldPreserveIndependentTaskPoliciesAndDependencies() {
+
+        ResiliencePolicy firstPolicy
+                = ResiliencePolicy.defaultPolicy();
+
+        ResiliencePolicy secondPolicy
+                = new ResiliencePolicy(
+                        new RetryPolicy(
+                                5,
+                                200,
+                                3.0,
+                                12000
+                        ),
+                        TimeoutPolicy.ofMillis(8000),
+                        JitterStrategy.EQUAL
+                );
+
+        WorkflowDefinition workflow
+                = new WorkflowDefinition(
+                        UUID.randomUUID().toString(),
+                        "Mixed Policy DAG",
+                        List.of(
+                                new TaskDefinition(
+                                        "A",
+                                        "Receive",
+                                        "LOG",
+                                        List.of(),
+                                        firstPolicy
+                                ),
+                                new TaskDefinition(
+                                        "B",
+                                        "Process",
+                                        "LOG",
+                                        List.of("A"),
+                                        secondPolicy
+                                ),
+                                new TaskDefinition(
+                                        "C",
+                                        "Complete",
+                                        "LOG",
+                                        List.of("A", "B"),
+                                        ResiliencePolicy.disabled()
+                                )
+                        )
+                );
+
+        workflowRepository.saveIfAbsent(workflow);
+
+        WorkflowDefinition restored
+                = workflowRepository.findById(workflow.id())
+                        .orElseThrow();
+
+        assertEquals(3, restored.tasks().size());
+
+        assertEquals(
+                firstPolicy,
+                restored.tasks().get(0).resiliencePolicy()
+        );
+
+        assertEquals(
+                secondPolicy,
+                restored.tasks().get(1).resiliencePolicy()
+        );
+
+        assertEquals(
+                ResiliencePolicy.disabled(),
+                restored.tasks().get(2).resiliencePolicy()
+        );
+
+        assertEquals(
+                List.of("A"),
+                restored.tasks().get(1).dependencies()
+        );
+
+        assertEquals(
+                List.of("A", "B"),
+                restored.tasks().get(2).dependencies()
+        );
+
+        assertEquals(
+                workflow.tasks(),
+                restored.tasks()
+        );
+    }
+
+    @Test
+    void shouldPreservePoliciesWhenFindingAllWorkflows() {
+
+        ResiliencePolicy policy
+                = ResiliencePolicy.defaultPolicy();
+
+        WorkflowDefinition workflow
+                = createResilientWorkflow(policy);
+
+        workflowRepository.saveIfAbsent(workflow);
+
+        WorkflowDefinition restored
+                = workflowRepository.findAll()
+                        .stream()
+                        .filter(item
+                                -> item.id().equals(workflow.id()))
+                        .findFirst()
+                        .orElseThrow();
+
+        assertEquals(
+                policy,
+                restored.tasks().getFirst().resiliencePolicy()
+        );
+    }
+
+    @Test
+    void shouldNotOverwriteExistingResiliencePolicy() {
+
+        WorkflowDefinition original
+                = createResilientWorkflow(
+                        ResiliencePolicy.defaultPolicy()
+                );
+
+        WorkflowDefinition duplicate
+                = new WorkflowDefinition(
+                        original.id(),
+                        "Replacement",
+                        List.of(
+                                new TaskDefinition(
+                                        "A",
+                                        "Replacement Task",
+                                        "LOG",
+                                        List.of(),
+                                        ResiliencePolicy.disabled()
+                                )
+                        )
+                );
+
+        assertTrue(
+                workflowRepository.saveIfAbsent(original)
+        );
+
+        assertFalse(
+                workflowRepository.saveIfAbsent(duplicate)
+        );
+
+        WorkflowDefinition restored
+                = workflowRepository.findById(original.id())
+                        .orElseThrow();
+
+        assertEquals(
+                ResiliencePolicy.defaultPolicy(),
+                restored.tasks().getFirst().resiliencePolicy()
+        );
     }
 
 }

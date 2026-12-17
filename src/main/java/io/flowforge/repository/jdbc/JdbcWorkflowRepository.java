@@ -22,8 +22,7 @@ public class JdbcWorkflowRepository
 
     private final JdbcTemplate jdbcTemplate;
 
-    private final JdbcDependencyRepository
-            dependencyRepository;
+    private final JdbcDependencyRepository dependencyRepository;
 
     public JdbcWorkflowRepository(
             JdbcTemplate jdbcTemplate,
@@ -51,33 +50,47 @@ public class JdbcWorkflowRepository
             return false;
         }
 
-        List<Object[]> batchArguments =
-                new ArrayList<>();
+        List<Object[]> batchArguments
+                = new ArrayList<>();
 
         for (int i = 0; i < workflow.tasks().size(); i++) {
 
-            TaskDefinition task =
-                    workflow.tasks().get(i);
+            TaskDefinition task
+                    = workflow.tasks().get(i);
 
-            batchArguments.add(new Object[]{
-                    workflow.id(),
-                    task.id(),
-                    task.name(),
-                    task.type(),
-                    i
-            });
+            batchArguments.add(
+                    ResiliencePolicyJdbcMapper.append(
+                            new Object[]{
+                                workflow.id(),
+                                task.id(),
+                                task.name(),
+                                task.type(),
+                                i
+                            },
+                            task.resiliencePolicy()
+                    )
+            );
         }
 
         jdbcTemplate.batchUpdate("""
-                INSERT INTO workflow_tasks (
-                    workflow_id,
-                    task_id,
-                    name,
-                    type,
-                    position
-                )
-                VALUES (?, ?, ?, ?, ?)
-                """,
+        INSERT INTO workflow_tasks (
+            workflow_id,
+            task_id,
+            name,
+            type,
+            position,
+            max_attempts,
+            initial_delay_ms,
+            backoff_multiplier,
+            max_delay_ms,
+            timeout_ms,
+            jitter_strategy
+        )
+        VALUES (
+            ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?
+        )
+        """,
                 batchArguments
         );
 
@@ -96,20 +109,20 @@ public class JdbcWorkflowRepository
     public Optional<WorkflowDefinition> findById(
             String id) {
 
-        List<WorkflowDefinition> workflows =
-                jdbcTemplate.query("""
+        List<WorkflowDefinition> workflows
+                = jdbcTemplate.query("""
                         SELECT id, name
                         FROM workflows
                         WHERE id = ?
                         """,
-                        (rs, rowNum) ->
-                                new WorkflowDefinition(
-                                        rs.getString("id"),
-                                        rs.getString("name"),
-                                        findTasks(
-                                                rs.getString("id")
-                                        )
-                                ),
+                        (rs, rowNum)
+                        -> new WorkflowDefinition(
+                                rs.getString("id"),
+                                rs.getString("name"),
+                                findTasks(
+                                        rs.getString("id")
+                                )
+                        ),
                         id
                 );
 
@@ -128,14 +141,14 @@ public class JdbcWorkflowRepository
                 FROM workflows
                 ORDER BY id
                 """,
-                (rs, rowNum) ->
-                        new WorkflowDefinition(
-                                rs.getString("id"),
-                                rs.getString("name"),
-                                findTasks(
-                                        rs.getString("id")
-                                )
+                (rs, rowNum)
+                -> new WorkflowDefinition(
+                        rs.getString("id"),
+                        rs.getString("name"),
+                        findTasks(
+                                rs.getString("id")
                         )
+                )
         );
     }
 
@@ -173,20 +186,29 @@ public class JdbcWorkflowRepository
     private List<TaskDefinition> findTasks(
             String workflowId) {
 
-        Map<String, List<String>> dependencies =
-                dependencyRepository
+        Map<String, List<String>> dependencies
+                = dependencyRepository
                         .findWorkflowDependencies(workflowId);
 
         return jdbcTemplate.query("""
-                SELECT task_id, name, type
+                SELECT
+                    task_id,
+                    name,
+                    type,
+                    max_attempts,
+                    initial_delay_ms,
+                    backoff_multiplier,
+                    max_delay_ms,
+                    timeout_ms,
+                    jitter_strategy
                 FROM workflow_tasks
                 WHERE workflow_id = ?
                 ORDER BY position
                 """,
                 (rs, rowNum) -> {
 
-                    String taskId =
-                            rs.getString("task_id");
+                    String taskId
+                    = rs.getString("task_id");
 
                     return new TaskDefinition(
                             taskId,
@@ -195,7 +217,8 @@ public class JdbcWorkflowRepository
                             dependencies.getOrDefault(
                                     taskId,
                                     List.of()
-                            )
+                            ),
+                            ResiliencePolicyJdbcMapper.read(rs)
                     );
                 },
                 workflowId
