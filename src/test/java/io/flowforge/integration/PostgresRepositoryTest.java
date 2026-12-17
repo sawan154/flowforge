@@ -9,6 +9,8 @@ import io.flowforge.core.resilience.ResiliencePolicy;
 import io.flowforge.core.retry.RetryPolicy;
 import io.flowforge.core.retry.JitterStrategy;
 import io.flowforge.core.timeout.TimeoutPolicy;
+import io.flowforge.core.retry.RetryAttempt;
+import io.flowforge.core.retry.FailureType;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -128,6 +130,128 @@ class PostgresRepositoryTest {
                         )
                 )
         );
+    }
+
+    private WorkflowExecution createRetryExecution(
+            boolean successful) {
+
+        ResiliencePolicy policy
+                = new ResiliencePolicy(
+                        new RetryPolicy(
+                                3,
+                                1000,
+                                2.0,
+                                10000
+                        ),
+                        TimeoutPolicy.ofMillis(5000),
+                        JitterStrategy.NONE
+                );
+
+        WorkflowDefinition workflow
+                = createResilientWorkflow(policy);
+
+        TaskDefinition taskDefinition
+                = workflow.tasks().getFirst();
+
+        Instant createdAt
+                = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+        Instant startedAt
+                = createdAt.plusSeconds(1);
+
+        Instant completedAt
+                = startedAt.plusSeconds(10);
+
+        List<RetryAttempt> attempts = List.of(
+                new RetryAttempt(
+                        1,
+                        startedAt,
+                        startedAt.plusMillis(100),
+                        false,
+                        FailureType.RETRYABLE,
+                        "Temporary network failure",
+                        1000
+                ),
+                new RetryAttempt(
+                        2,
+                        startedAt.plusSeconds(2),
+                        startedAt.plusMillis(2200),
+                        false,
+                        FailureType.RETRYABLE,
+                        "Service unavailable",
+                        2000
+                ),
+                new RetryAttempt(
+                        3,
+                        startedAt.plusSeconds(5),
+                        startedAt.plusSeconds(6),
+                        successful,
+                        successful
+                                ? null
+                                : FailureType.RETRYABLE,
+                        successful
+                                ? null
+                                : "Retry attempts exhausted",
+                        0
+                )
+        );
+
+        TaskExecution task
+                = TaskExecution.restore(
+                        UUID.randomUUID(),
+                        taskDefinition,
+                        createdAt,
+                        successful
+                                ? TaskStatus.COMPLETED
+                                : TaskStatus.FAILED,
+                        startedAt,
+                        completedAt,
+                        successful ? "Recovered" : null,
+                        successful
+                                ? null
+                                : "Retry attempts exhausted",
+                        attempts
+                );
+
+        return WorkflowExecution.restore(
+                UUID.randomUUID(),
+                workflow,
+                List.of(task),
+                createdAt,
+                successful
+                        ? WorkflowStatus.COMPLETED
+                        : WorkflowStatus.FAILED,
+                startedAt,
+                completedAt,
+                successful
+                        ? null
+                        : "Retry attempts exhausted"
+        );
+    }
+
+    private WorkflowExecution reloadRetryExecution(
+            WorkflowExecution execution) {
+
+        executionRepository.save(execution);
+
+        return executionRepository
+                .findById(execution.getExecutionId())
+                .orElseThrow();
+    }
+
+    private int countPersistedAttempts(
+            UUID taskExecutionId) {
+
+        Integer count = jdbcTemplate.queryForObject("""
+            SELECT COUNT(*)
+            FROM task_execution_attempts
+            WHERE task_execution_id = ?
+            """,
+                Integer.class,
+                taskExecutionId
+        );
+
+        return count == null ? 0 : count;
     }
 
     @Test
@@ -1848,6 +1972,444 @@ class PostgresRepositoryTest {
                 ResiliencePolicy.defaultPolicy(),
                 restored.tasks().getFirst().resiliencePolicy()
         );
+    }
+
+    @Test
+    void shouldPersistSuccessfulRetryRecovery() {
+
+        WorkflowExecution execution
+                = createRetryExecution(true);
+
+        WorkflowExecution restored
+                = reloadRetryExecution(execution);
+
+        TaskExecution task
+                = restored.getTaskExecutions().getFirst();
+
+        assertEquals(
+                WorkflowStatus.COMPLETED,
+                restored.getStatus()
+        );
+
+        assertEquals(
+                TaskStatus.COMPLETED,
+                task.getStatus()
+        );
+
+        assertEquals(3, task.getAttemptCount());
+
+        assertEquals(2, task.getRetryCount());
+
+        assertEquals(3000L, task.getTotalRetryDelayMs());
+
+        assertEquals("Recovered", task.getResult());
+
+        assertEquals(
+                execution.getTaskExecutions()
+                        .getFirst()
+                        .getAttempts(),
+                task.getAttempts()
+        );
+
+        assertEquals(
+                3,
+                countPersistedAttempts(task.getExecutionId())
+        );
+    }
+
+    @Test
+    void shouldPersistExhaustedRetryHistory() {
+
+        WorkflowExecution execution
+                = createRetryExecution(false);
+
+        WorkflowExecution restored
+                = reloadRetryExecution(execution);
+
+        TaskExecution task
+                = restored.getTaskExecutions().getFirst();
+
+        assertEquals(
+                WorkflowStatus.FAILED,
+                restored.getStatus()
+        );
+
+        assertEquals(
+                TaskStatus.FAILED,
+                task.getStatus()
+        );
+
+        assertEquals(3, task.getAttemptCount());
+
+        assertEquals(2, task.getRetryCount());
+
+        assertEquals(3000L, task.getTotalRetryDelayMs());
+
+        assertEquals(
+                "Retry attempts exhausted",
+                task.getErrorMessage()
+        );
+
+        assertTrue(
+                task.getAttempts()
+                        .stream()
+                        .noneMatch(RetryAttempt::successful)
+        );
+
+        assertEquals(
+                execution.getTaskExecutions()
+                        .getFirst()
+                        .getAttempts(),
+                task.getAttempts()
+        );
+    }
+
+    @Test
+    void shouldNotDuplicateAttemptsOnRepeatedSaves() {
+
+        WorkflowExecution execution
+                = createRetryExecution(true);
+
+        for (int i = 0; i < 5; i++) {
+            executionRepository.save(execution);
+        }
+
+        UUID taskExecutionId
+                = execution.getTaskExecutions()
+                        .getFirst()
+                        .getExecutionId();
+
+        assertEquals(
+                3,
+                countPersistedAttempts(taskExecutionId)
+        );
+
+        WorkflowExecution restored
+                = executionRepository
+                        .findById(execution.getExecutionId())
+                        .orElseThrow();
+
+        assertEquals(
+                3,
+                restored.getTaskExecutions()
+                        .getFirst()
+                        .getAttemptCount()
+        );
+    }
+
+    @Test
+    void shouldRestoreHistoricalResiliencePolicy() {
+
+        WorkflowExecution execution
+                = createRetryExecution(true);
+
+        WorkflowExecution restored
+                = reloadRetryExecution(execution);
+
+        ResiliencePolicy originalPolicy
+                = execution.getTaskExecutions()
+                        .getFirst()
+                        .getDefinition()
+                        .resiliencePolicy();
+
+        ResiliencePolicy restoredPolicy
+                = restored.getTaskExecutions()
+                        .getFirst()
+                        .getDefinition()
+                        .resiliencePolicy();
+
+        assertEquals(originalPolicy, restoredPolicy);
+
+        assertEquals(
+                3,
+                restoredPolicy.retryPolicy().maxAttempts()
+        );
+
+        assertEquals(
+                1000L,
+                restoredPolicy.retryPolicy().initialDelayMs()
+        );
+
+        assertEquals(
+                2.0,
+                restoredPolicy.retryPolicy().backoffMultiplier()
+        );
+
+        assertEquals(
+                10000L,
+                restoredPolicy.retryPolicy().maxDelayMs()
+        );
+
+        assertEquals(
+                5000L,
+                restoredPolicy.timeoutPolicy().timeoutMs()
+        );
+
+        assertEquals(
+                JitterStrategy.NONE,
+                restoredPolicy.jitterStrategy()
+        );
+    }
+
+    @Test
+    void shouldRestoreAttemptsInCorrectOrder() {
+
+        WorkflowExecution restored
+                = reloadRetryExecution(
+                        createRetryExecution(true)
+                );
+
+        List<RetryAttempt> attempts
+                = restored.getTaskExecutions()
+                        .getFirst()
+                        .getAttempts();
+
+        assertEquals(3, attempts.size());
+
+        assertEquals(1, attempts.get(0).attemptNumber());
+        assertEquals(2, attempts.get(1).attemptNumber());
+        assertEquals(3, attempts.get(2).attemptNumber());
+
+        assertEquals(1000L, attempts.get(0).retryDelayMs());
+        assertEquals(2000L, attempts.get(1).retryDelayMs());
+        assertEquals(0L, attempts.get(2).retryDelayMs());
+
+        assertFalse(attempts.get(0).successful());
+        assertFalse(attempts.get(1).successful());
+        assertTrue(attempts.get(2).successful());
+
+        assertEquals(
+                "Temporary network failure",
+                attempts.get(0).errorMessage()
+        );
+
+        assertEquals(
+                "Service unavailable",
+                attempts.get(1).errorMessage()
+        );
+
+        assertNull(attempts.get(2).failureType());
+        assertNull(attempts.get(2).errorMessage());
+
+        assertThrows(
+                UnsupportedOperationException.class,
+                attempts::clear
+        );
+    }
+
+    @Test
+    void shouldIsolateAttemptsBetweenExecutions() {
+
+        WorkflowExecution first
+                = createRetryExecution(true);
+
+        WorkflowExecution second
+                = createRetryExecution(false);
+
+        executionRepository.save(first);
+        executionRepository.save(second);
+
+        WorkflowExecution restoredFirst
+                = executionRepository
+                        .findById(first.getExecutionId())
+                        .orElseThrow();
+
+        WorkflowExecution restoredSecond
+                = executionRepository
+                        .findById(second.getExecutionId())
+                        .orElseThrow();
+
+        TaskExecution firstTask
+                = restoredFirst.getTaskExecutions().getFirst();
+
+        TaskExecution secondTask
+                = restoredSecond.getTaskExecutions().getFirst();
+
+        assertNotEquals(
+                firstTask.getExecutionId(),
+                secondTask.getExecutionId()
+        );
+
+        assertEquals(3, firstTask.getAttemptCount());
+        assertEquals(3, secondTask.getAttemptCount());
+
+        assertTrue(
+                firstTask.getAttempts()
+                        .getLast()
+                        .successful()
+        );
+
+        assertFalse(
+                secondTask.getAttempts()
+                        .getLast()
+                        .successful()
+        );
+
+        assertEquals(
+                3,
+                countPersistedAttempts(
+                        firstTask.getExecutionId()
+                )
+        );
+
+        assertEquals(
+                3,
+                countPersistedAttempts(
+                        secondTask.getExecutionId()
+                )
+        );
+    }
+
+    @Test
+    void shouldRestoreLegacyExecutionWithoutAttemptHistory() {
+
+        WorkflowDefinition workflow
+                = createResilientWorkflow(
+                        ResiliencePolicy.disabled()
+                );
+
+        Instant createdAt
+                = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+        Instant startedAt
+                = createdAt.plusSeconds(1);
+
+        Instant completedAt
+                = startedAt.plusSeconds(2);
+
+        TaskExecution task
+                = TaskExecution.restore(
+                        UUID.randomUUID(),
+                        workflow.tasks().getFirst(),
+                        createdAt,
+                        TaskStatus.COMPLETED,
+                        startedAt,
+                        completedAt,
+                        "Legacy result",
+                        null
+                );
+
+        WorkflowExecution execution
+                = WorkflowExecution.restore(
+                        UUID.randomUUID(),
+                        workflow,
+                        List.of(task),
+                        createdAt,
+                        WorkflowStatus.COMPLETED,
+                        startedAt,
+                        completedAt,
+                        null
+                );
+
+        WorkflowExecution restored
+                = reloadRetryExecution(execution);
+
+        TaskExecution restoredTask
+                = restored.getTaskExecutions().getFirst();
+
+        assertTrue(restoredTask.getAttempts().isEmpty());
+
+        assertEquals(0, restoredTask.getAttemptCount());
+
+        assertEquals(0, restoredTask.getRetryCount());
+
+        assertEquals(
+                "Legacy result",
+                restoredTask.getResult()
+        );
+
+        assertEquals(
+                0,
+                countPersistedAttempts(
+                        restoredTask.getExecutionId()
+                )
+        );
+    }
+
+    @Test
+    void shouldRollbackExecutionWhenAttemptPersistenceFails() {
+
+        WorkflowExecution execution
+                = createRetryExecution(true);
+
+        UUID workflowExecutionId
+                = execution.getExecutionId();
+
+        UUID taskExecutionId
+                = execution.getTaskExecutions()
+                        .getFirst()
+                        .getExecutionId();
+
+        String constraintName
+                = "chk_test_rollback_"
+                + UUID.randomUUID()
+                        .toString()
+                        .replace("-", "");
+
+        String addConstraint = """
+            ALTER TABLE task_execution_attempts
+            ADD CONSTRAINT %s
+            CHECK (
+                task_execution_id <> '%s'::uuid
+                OR attempt_number <> 3
+            )
+            """.formatted(
+                constraintName,
+                taskExecutionId
+        );
+
+        jdbcTemplate.execute(addConstraint);
+
+        try {
+
+            DataAccessException failure = assertThrows(
+                    DataAccessException.class,
+                    () -> executionRepository.save(execution)
+            );
+
+            assertTrue(
+                    failure.getMostSpecificCause()
+                            .getMessage()
+                            .contains(constraintName)
+            );
+
+            Integer workflowCount
+                    = jdbcTemplate.queryForObject("""
+                        SELECT COUNT(*)
+                        FROM workflow_executions
+                        WHERE execution_id = ?
+                        """,
+                            Integer.class,
+                            workflowExecutionId
+                    );
+
+            Integer taskCount
+                    = jdbcTemplate.queryForObject("""
+                        SELECT COUNT(*)
+                        FROM task_executions
+                        WHERE execution_id = ?
+                        """,
+                            Integer.class,
+                            taskExecutionId
+                    );
+
+            assertEquals(0, workflowCount);
+
+            assertEquals(0, taskCount);
+
+            assertEquals(
+                    0,
+                    countPersistedAttempts(taskExecutionId)
+            );
+
+        } finally {
+
+            jdbcTemplate.execute(
+                    "ALTER TABLE task_execution_attempts "
+                    + "DROP CONSTRAINT IF EXISTS "
+                    + constraintName
+            );
+        }
     }
 
 }

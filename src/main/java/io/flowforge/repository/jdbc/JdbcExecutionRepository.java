@@ -1,4 +1,3 @@
-
 package io.flowforge.repository.jdbc;
 
 import io.flowforge.core.model.TaskDefinition;
@@ -7,6 +6,8 @@ import io.flowforge.core.model.TaskStatus;
 import io.flowforge.core.model.WorkflowDefinition;
 import io.flowforge.core.model.WorkflowExecution;
 import io.flowforge.core.model.WorkflowStatus;
+import io.flowforge.core.model.TaskExecutionSnapshot;
+import io.flowforge.core.retry.RetryAttempt;
 import io.flowforge.repository.ExecutionRepository;
 
 import org.springframework.context.annotation.Profile;
@@ -29,25 +30,30 @@ import java.util.UUID;
 import java.util.Map;
 
 @Repository
+
 @Profile("postgres")
 public class JdbcExecutionRepository
         implements ExecutionRepository {
 
-         private final JdbcTemplate jdbcTemplate;
-     
-         private final ObjectMapper objectMapper;
-         
-         private final JdbcDependencyRepository dependencyRepository;
-         
-         public JdbcExecutionRepository(
-                 JdbcTemplate jdbcTemplate,
-                 ObjectMapper objectMapper,
-                 JdbcDependencyRepository dependencyRepository) {
-         
-             this.jdbcTemplate = jdbcTemplate;
-             this.objectMapper = objectMapper;
-             this.dependencyRepository = dependencyRepository;
-         }
+    private final JdbcTemplate jdbcTemplate;
+
+    private final ObjectMapper objectMapper;
+
+    private final JdbcDependencyRepository dependencyRepository;
+
+    private final JdbcAttemptRepository attemptRepository;
+
+    public JdbcExecutionRepository(
+            JdbcTemplate jdbcTemplate,
+            ObjectMapper objectMapper,
+            JdbcDependencyRepository dependencyRepository,
+            JdbcAttemptRepository attemptRepository) {
+
+        this.jdbcTemplate = jdbcTemplate;
+        this.objectMapper = objectMapper;
+        this.dependencyRepository = dependencyRepository;
+        this.attemptRepository = attemptRepository;
+    }
 
     @Override
     @Transactional
@@ -82,68 +88,84 @@ public class JdbcExecutionRepository
                 execution.getErrorMessage()
         );
 
-        List<Object[]> batchArguments =
-                new ArrayList<>();
+        List<Object[]> batchArguments
+                = new ArrayList<>();
 
-        List<TaskExecution> tasks =
-                execution.getTaskExecutions();
+        List<TaskExecutionSnapshot> tasks
+                = execution.getTaskExecutions()
+                        .stream()
+                        .map(TaskExecution::snapshot)
+                        .toList();
 
         for (int i = 0; i < tasks.size(); i++) {
 
-            TaskExecution task = tasks.get(i);
+            TaskExecutionSnapshot task = tasks.get(i);
 
-            batchArguments.add(new Object[]{
-                    task.getExecutionId(),
-                    execution.getExecutionId(),
-                    task.getDefinition().id(),
-                    task.getDefinition().name(),
-                    task.getDefinition().type(),
-                    task.getStatus().name(),
-                    i,
-                    toDatabaseTime(task.getCreatedAt()),
-                    toDatabaseTime(task.getStartedAt()),
-                    toDatabaseTime(task.getCompletedAt()),
-                    serializeResult(task.getResult()),
-                    task.getErrorMessage()
-            });
+            batchArguments.add(
+                    ResiliencePolicyJdbcMapper.append(
+                            new Object[]{
+                                task.executionId(),
+                                execution.getExecutionId(),
+                                task.definition().id(),
+                                task.definition().name(),
+                                task.definition().type(),
+                                task.status().name(),
+                                i,
+                                toDatabaseTime(task.createdAt()),
+                                toDatabaseTime(task.startedAt()),
+                                toDatabaseTime(task.completedAt()),
+                                serializeResult(task.result()),
+                                task.errorMessage()
+                            },
+                            task.definition().resiliencePolicy()
+                    )
+            );
         }
 
         jdbcTemplate.batchUpdate("""
-                INSERT INTO task_executions (
-                    execution_id,
-                    workflow_execution_id,
-                    task_id,
-                    task_name,
-                    task_type,
-                    status,
-                    position,
-                    created_at,
-                    started_at,
-                    completed_at,
-                    result,
-                    error_message
-                )
-                VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    CAST(? AS JSONB), ?
-                )
-                ON CONFLICT (execution_id)
-                DO UPDATE SET
-                    status = EXCLUDED.status,
-                    started_at = EXCLUDED.started_at,
-                    completed_at = EXCLUDED.completed_at,
-                    result = EXCLUDED.result,
-                    error_message = EXCLUDED.error_message
-                """,
+        INSERT INTO task_executions (
+            execution_id,
+            workflow_execution_id,
+            task_id,
+            task_name,
+            task_type,
+            status,
+            position,
+            created_at,
+            started_at,
+            completed_at,
+            result,
+            error_message,
+            max_attempts,
+            initial_delay_ms,
+            backoff_multiplier,
+            max_delay_ms,
+            timeout_ms,
+            jitter_strategy
+        )
+        VALUES (
+            ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?,
+            CAST(? AS JSONB), ?,
+            ?, ?, ?, ?, ?, ?
+        )
+        ON CONFLICT (execution_id)
+        DO UPDATE SET
+            status = EXCLUDED.status,
+            started_at = EXCLUDED.started_at,
+            completed_at = EXCLUDED.completed_at,
+            result = EXCLUDED.result,
+            error_message = EXCLUDED.error_message
+        """,
                 batchArguments
         );
 
         dependencyRepository.saveExecutionDependencies(
-                 execution
+                execution
         );
-    }
 
-    
+        attemptRepository.saveAttempts(tasks);
+    }
 
     @Override
     @Transactional(
@@ -153,8 +175,8 @@ public class JdbcExecutionRepository
     public Optional<WorkflowExecution> findById(
             UUID executionId) {
 
-        List<WorkflowExecution> executions =
-                jdbcTemplate.query("""
+        List<WorkflowExecution> executions
+                = jdbcTemplate.query("""
                         SELECT *
                         FROM workflow_executions
                         WHERE execution_id = ?
@@ -205,19 +227,19 @@ public class JdbcExecutionRepository
             ResultSet rs,
             int rowNum) throws SQLException {
 
-        UUID executionId =
-                rs.getObject("execution_id", UUID.class);
+        UUID executionId
+                = rs.getObject("execution_id", UUID.class);
 
-        List<TaskExecution> tasks =
-                findTaskExecutions(executionId);
+        List<TaskExecution> tasks
+                = findTaskExecutions(executionId);
 
-        List<TaskDefinition> taskDefinitions =
-                tasks.stream()
+        List<TaskDefinition> taskDefinitions
+                = tasks.stream()
                         .map(TaskExecution::getDefinition)
                         .toList();
 
-        WorkflowDefinition definition =
-                new WorkflowDefinition(
+        WorkflowDefinition definition
+                = new WorkflowDefinition(
                         rs.getString("workflow_id"),
                         rs.getString("workflow_name"),
                         taskDefinitions
@@ -238,57 +260,81 @@ public class JdbcExecutionRepository
     }
 
     private List<TaskExecution> findTaskExecutions(
-        UUID workflowExecutionId) {
+            UUID workflowExecutionId) {
 
-    Map<String, List<String>> dependencies =
-            dependencyRepository
-                    .findExecutionDependencies(
-                            workflowExecutionId
-                    );
+        Map<String, List<String>> dependencies
+                = dependencyRepository
+                        .findExecutionDependencies(
+                                workflowExecutionId
+                        );
 
-    return jdbcTemplate.query("""
+        Map<UUID, List<RetryAttempt>> attempts
+                = attemptRepository.findAttempts(
+                        workflowExecutionId
+                );
+
+        return jdbcTemplate.query("""
             SELECT *
             FROM task_executions
             WHERE workflow_execution_id = ?
             ORDER BY position
             """,
-            (rs, rowNum) ->
-                    mapTaskExecution(rs, dependencies),
-            workflowExecutionId
-    );
-}
+                (rs, rowNum)
+                -> mapTaskExecution(
+                        rs,
+                        dependencies,
+                        attempts
+                ),
+                workflowExecutionId
+        );
+    }
 
     private TaskExecution mapTaskExecution(
-        ResultSet rs,
-        Map<String, List<String>> dependencies)
-        throws SQLException {
+            ResultSet rs,
+            Map<String, List<String>> dependencies,
+            Map<UUID, List<RetryAttempt>> attempts)
+            throws SQLException {
 
-    String taskId = rs.getString("task_id");
+        UUID taskExecutionId
+                = rs.getObject(
+                        "execution_id",
+                        UUID.class
+                );
 
-    TaskDefinition definition =
-            new TaskDefinition(
-                    taskId,
-                    rs.getString("task_name"),
-                    rs.getString("task_type"),
-                    dependencies.getOrDefault(
-                            taskId,
-                            List.of()
-                    )
-            );
+        String taskId
+                = rs.getString("task_id");
 
-    return TaskExecution.restore(
-            rs.getObject("execution_id", UUID.class),
-            definition,
-            readInstant(rs, "created_at"),
-            TaskStatus.valueOf(
-                    rs.getString("status")
-            ),
-            readInstant(rs, "started_at"),
-            readInstant(rs, "completed_at"),
-            deserializeResult(rs.getString("result")),
-            rs.getString("error_message")
-    );
-}
+        TaskDefinition definition
+                = new TaskDefinition(
+                        taskId,
+                        rs.getString("task_name"),
+                        rs.getString("task_type"),
+                        dependencies.getOrDefault(
+                                taskId,
+                                List.of()
+                        ),
+                        ResiliencePolicyJdbcMapper.read(rs)
+                );
+
+        return TaskExecution.restore(
+                taskExecutionId,
+                definition,
+                readInstant(rs, "created_at"),
+                TaskStatus.valueOf(
+                        rs.getString("status")
+                ),
+                readInstant(rs, "started_at"),
+                readInstant(rs, "completed_at"),
+                deserializeResult(
+                        rs.getString("result")
+                ),
+                rs.getString("error_message"),
+                attempts.getOrDefault(
+                        taskExecutionId,
+                        List.of()
+                )
+        );
+    }
 
     private OffsetDateTime toDatabaseTime(
             Instant instant) {
@@ -302,8 +348,8 @@ public class JdbcExecutionRepository
             ResultSet rs,
             String column) throws SQLException {
 
-        OffsetDateTime value =
-                rs.getObject(
+        OffsetDateTime value
+                = rs.getObject(
                         column,
                         OffsetDateTime.class
                 );
