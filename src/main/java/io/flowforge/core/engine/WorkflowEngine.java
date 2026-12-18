@@ -75,13 +75,14 @@ public final class WorkflowEngine {
     public WorkflowExecution execute(
             WorkflowDefinition definition) {
 
-        WorkflowGraph graph
-                = validator.validate(definition);
+        Objects.requireNonNull(definition, "Workflow definition is required");
+        return executePending(new WorkflowExecution(definition));
+    }
 
-        WorkflowExecution workflow
-                = new WorkflowExecution(definition);
-
-        workflow.start();
+    /** Runs a previously allocated execution synchronously, preserving all execution IDs. */
+    public WorkflowExecution executePending(WorkflowExecution workflow) {
+        WorkflowGraph graph = PendingWorkflowClaim.validateAndStart(workflow, validator);
+        WorkflowDefinition definition = workflow.getDefinition();
 
         logger.info(
                 "Starting workflow: id={}, executionId={}",
