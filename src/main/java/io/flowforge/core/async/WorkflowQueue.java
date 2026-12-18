@@ -35,6 +35,7 @@ public final class WorkflowQueue implements AutoCloseable {
     private final Condition available = lock.newCondition();
     private final LinkedHashMap<UUID, Entry> waiting = new LinkedHashMap<>();
     private final Set<UUID> active = new HashSet<>();
+    private final Set<UUID> saving = new HashSet<>();
     private boolean closed;
 
     public WorkflowQueue(int capacity) {
@@ -44,17 +45,53 @@ public final class WorkflowQueue implements AutoCloseable {
 
     /** Returns immediately on saturation. A duplicate ID takes precedence over FULL. */
     public Admission offer(WorkflowExecution execution, ExecutionMode mode) {
+        return offerAfterSave(execution, mode, () -> {});
+    }
+
+    /**
+     * Reserve capacity before saving, then publish in save-completion order.
+     * A save must return only after its writes are committed. It runs outside the lock.
+     * Closing stops new reservations and drains those already in progress.
+     */
+    public Admission offerAfterSave(WorkflowExecution execution, ExecutionMode mode, Runnable save) {
+        Objects.requireNonNull(save, "Save callback is required");
         Entry entry = new Entry(execution, mode);
         UUID id = execution.getExecutionId();
         lock.lock();
         try {
             if (closed) return Admission.CLOSED;
-            if (waiting.containsKey(id) || active.contains(id)) return Admission.DUPLICATE;
+            if (waiting.containsKey(id) || active.contains(id) || saving.contains(id)) {
+                return Admission.DUPLICATE;
+            }
             if (execution.getStatus() != WorkflowStatus.PENDING) return Admission.NOT_PENDING;
-            if (waiting.size() >= capacity) return Admission.FULL;
-            waiting.put(id, entry);
-            available.signal();
-            return Admission.ACCEPTED;
+            if (waiting.size() + saving.size() >= capacity) return Admission.FULL;
+            saving.add(id);
+        } finally {
+            lock.unlock();
+        }
+
+        boolean saved = false;
+        try {
+            save.run();
+            saved = true;
+        } finally {
+            lock.lock();
+            try {
+                saving.remove(id);
+                if (saved) waiting.put(id, entry);
+                if (closed && saving.isEmpty()) available.signalAll();
+                else if (saved) available.signal();
+            } finally {
+                lock.unlock();
+            }
+        }
+        return Admission.ACCEPTED;
+    }
+
+    public int reservations() {
+        lock.lock();
+        try {
+            return saving.size();
         } finally {
             lock.unlock();
         }
@@ -64,7 +101,7 @@ public final class WorkflowQueue implements AutoCloseable {
     public Optional<Lease> take() throws InterruptedException {
         lock.lockInterruptibly();
         try {
-            while (waiting.isEmpty() && !closed) available.await();
+            while (waiting.isEmpty() && (!closed || !saving.isEmpty())) available.await();
             var next = waiting.pollFirstEntry();
             if (next == null) return Optional.empty();
             active.add(next.getKey());
