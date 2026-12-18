@@ -38,7 +38,8 @@ public final class WorkflowController {
                         task.id(),
                         task.name(),
                         task.type(),
-                        task.dependencies()
+                        task.dependencies(),
+                        task.resilience().toPolicy()
                 ))
                 .toList();
 
