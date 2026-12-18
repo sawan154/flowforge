@@ -9,6 +9,7 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 
+@ValidRetryDelays
 public record ResilienceDto(
         @Min(1) @Max(RetryPolicy.MAX_ATTEMPTS) Integer maxAttempts,
         @Min(0) @Max(RetryPolicy.MAX_DELAY_MS) Long initialDelayMs,
