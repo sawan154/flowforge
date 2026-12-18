@@ -44,7 +44,10 @@ public record TaskExecutionResponse(
     }
 
     public static TaskExecutionResponse from(TaskExecution task) {
-        TaskExecutionSnapshot snapshot = task.snapshot();
+        return fromSnapshot(task.snapshot());
+    }
+
+    public static TaskExecutionResponse fromSnapshot(TaskExecutionSnapshot snapshot) {
         var definition = snapshot.definition();
         long durationMs = snapshot.startedAt() == null ? 0L : Duration.between(
                 snapshot.startedAt(),

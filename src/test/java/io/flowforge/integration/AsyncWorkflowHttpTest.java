@@ -120,6 +120,19 @@ class AsyncWorkflowHttpTest {
         try {
             first = accept("", "SEQUENTIAL");
             assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
+            assertEquals("RUNNING", status(first));
+            var running = JSON.readTree(request(first, null, 200).body());
+            assertEquals("RUNNING", running.get("tasks").get(0).get("status").asText());
+            assertFalse(running.get("startedAt").isNull());
+            var all = JSON.readTree(request("/api/v1/executions", null, 200).body());
+            boolean seen = false;
+            for (var row : all) {
+                if (id.equals(row.get("workflowId").asText())) {
+                    assertEquals("RUNNING", row.get("status").asText());
+                    seen = true;
+                }
+            }
+            assertTrue(seen);
             second = accept("?mode=SEQUENTIAL", "SEQUENTIAL");
             assertNotEquals(first, second);
             assertEquals("PENDING", status(second));

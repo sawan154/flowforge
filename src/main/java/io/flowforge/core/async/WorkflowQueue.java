@@ -3,6 +3,7 @@ package io.flowforge.core.async;
 import io.flowforge.core.model.ExecutionMode;
 import io.flowforge.core.model.WorkflowExecution;
 import io.flowforge.core.model.WorkflowStatus;
+import io.flowforge.core.model.WorkflowExecutionSnapshot;
 
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -34,7 +35,7 @@ public final class WorkflowQueue implements AutoCloseable {
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition available = lock.newCondition();
     private final LinkedHashMap<UUID, Entry> waiting = new LinkedHashMap<>();
-    private final Set<UUID> active = new HashSet<>();
+    private final LinkedHashMap<UUID, Entry> active = new LinkedHashMap<>();
     private final Set<UUID> saving = new HashSet<>();
     private boolean closed;
 
@@ -60,7 +61,7 @@ public final class WorkflowQueue implements AutoCloseable {
         lock.lock();
         try {
             if (closed) return Admission.CLOSED;
-            if (waiting.containsKey(id) || active.contains(id) || saving.contains(id)) {
+            if (waiting.containsKey(id) || active.containsKey(id) || saving.contains(id)) {
                 return Admission.DUPLICATE;
             }
             if (execution.getStatus() != WorkflowStatus.PENDING) return Admission.NOT_PENDING;
@@ -88,6 +89,19 @@ public final class WorkflowQueue implements AutoCloseable {
         return Admission.ACCEPTED;
     }
 
+    /** Snapshot outside the queue lock so polling never holds it while waiting for a task. */
+    public Optional<WorkflowExecutionSnapshot> activeSnapshot(UUID id) {
+        Objects.requireNonNull(id, "Execution ID is required");
+        Entry entry;
+        lock.lock();
+        try {
+            entry = active.get(id);
+        } finally {
+            lock.unlock();
+        }
+        return entry == null ? Optional.empty() : Optional.of(entry.execution().snapshot());
+    }
+
     public int reservations() {
         lock.lock();
         try {
@@ -104,7 +118,7 @@ public final class WorkflowQueue implements AutoCloseable {
             while (waiting.isEmpty() && (!closed || !saving.isEmpty())) available.await();
             var next = waiting.pollFirstEntry();
             if (next == null) return Optional.empty();
-            active.add(next.getKey());
+            active.put(next.getKey(), next.getValue());
             return Optional.of(new Lease(next.getValue()));
         } finally {
             lock.unlock();
