@@ -1,6 +1,10 @@
 package io.flowforge.core.engine;
 
+import io.flowforge.core.executor.AttemptAwareTaskExecutor;
 import io.flowforge.core.executor.TaskExecutor;
+import io.flowforge.core.model.TaskDefinition;
+import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicInteger;
 import io.flowforge.core.executor.TaskExecutorRegistry;
 
 import io.flowforge.core.model.TaskExecution;
@@ -68,17 +72,11 @@ public final class WorkflowTaskRunner {
                             definition.type()
                     );
 
-            var executionResult =
-                    resilientExecutor.execute(
-
-                            () -> executor.execute(
-                                    definition
-                            ),
-
-                            definition.resiliencePolicy(),
-
-                            recorder
-                    );
+            var executionResult = resilientExecutor.execute(
+                    operationFor(executor, definition),
+                    definition.resiliencePolicy(),
+                    recorder
+            );
 
             result = executionResult.result();
 
@@ -107,6 +105,16 @@ public final class WorkflowTaskRunner {
         );
 
         return true;
+    }
+
+    private static Callable<Object> operationFor(
+            TaskExecutor executor, TaskDefinition definition) {
+        if (executor instanceof AttemptAwareTaskExecutor aware) {
+            // Created once per claimed task. Timeout workers may change between attempts.
+            AtomicInteger attempt = new AtomicInteger();
+            return () -> aware.executeAttempt(definition, attempt.incrementAndGet());
+        }
+        return () -> executor.execute(definition);
     }
 
     private void handleFailure(
