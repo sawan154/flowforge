@@ -1,0 +1,131 @@
+package io.flowforge.core.async;
+
+import io.flowforge.core.model.ExecutionMode;
+import io.flowforge.core.model.WorkflowExecution;
+import io.flowforge.core.model.WorkflowStatus;
+
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * Process-local FIFO. Capacity limits waiting entries. Dispatcher workers bound active work.
+ * After acceptance the submitter must leave execution state transitions to the worker.
+ * No persistence, retries or task execution happen while holding the queue lock.
+ */
+public final class WorkflowQueue implements AutoCloseable {
+    public enum Admission { ACCEPTED, FULL, DUPLICATE, CLOSED, NOT_PENDING }
+
+    public record Entry(WorkflowExecution execution, ExecutionMode mode) {
+        public Entry {
+            Objects.requireNonNull(execution, "Execution is required");
+            Objects.requireNonNull(mode, "Execution mode is required");
+        }
+    }
+
+    public record Stats(int capacity, int waiting, int active, boolean closed) {}
+
+    private final int capacity;
+    private final ReentrantLock lock = new ReentrantLock();
+    private final Condition available = lock.newCondition();
+    private final LinkedHashMap<UUID, Entry> waiting = new LinkedHashMap<>();
+    private final Set<UUID> active = new HashSet<>();
+    private boolean closed;
+
+    public WorkflowQueue(int capacity) {
+        if (capacity < 1) throw new IllegalArgumentException("Queue capacity must be positive");
+        this.capacity = capacity;
+    }
+
+    /** Returns immediately on saturation. A duplicate ID takes precedence over FULL. */
+    public Admission offer(WorkflowExecution execution, ExecutionMode mode) {
+        Entry entry = new Entry(execution, mode);
+        UUID id = execution.getExecutionId();
+        lock.lock();
+        try {
+            if (closed) return Admission.CLOSED;
+            if (waiting.containsKey(id) || active.contains(id)) return Admission.DUPLICATE;
+            if (execution.getStatus() != WorkflowStatus.PENDING) return Admission.NOT_PENDING;
+            if (waiting.size() >= capacity) return Admission.FULL;
+            waiting.put(id, entry);
+            available.signal();
+            return Admission.ACCEPTED;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Empty only after closure and draining. Workers must close each lease in try-with-resources. */
+    public Optional<Lease> take() throws InterruptedException {
+        lock.lockInterruptibly();
+        try {
+            while (waiting.isEmpty() && !closed) available.await();
+            var next = waiting.pollFirstEntry();
+            if (next == null) return Optional.empty();
+            active.add(next.getKey());
+            return Optional.of(new Lease(next.getValue()));
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Only removes waiting entries. The caller owns cancellation and persistence. */
+    public Optional<Entry> removeWaiting(UUID id) {
+        Objects.requireNonNull(id, "Execution ID is required");
+        lock.lock();
+        try {
+            return Optional.ofNullable(waiting.remove(id));
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public Stats stats() {
+        lock.lock();
+        try {
+            return new Stats(capacity, waiting.size(), active.size(), closed);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Stop admission and wake idle workers. Accepted entries remain available to drain. */
+    @Override
+    public void close() {
+        lock.lock();
+        try {
+            closed = true;
+            available.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public final class Lease implements AutoCloseable {
+        private final Entry entry;
+        private boolean released;
+
+        private Lease(Entry entry) { this.entry = entry; }
+
+        public Entry entry() { return entry; }
+
+        /** Release only this claim, even if the same UUID is subsequently admitted again. */
+        @Override
+        public void close() {
+            lock.lock();
+            try {
+                if (!released) {
+                    active.remove(entry.execution().getExecutionId());
+                    released = true;
+                }
+            } finally {
+                lock.unlock();
+            }
+        }
+    }
+}
