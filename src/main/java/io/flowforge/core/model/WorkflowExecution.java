@@ -1,4 +1,3 @@
-
 package io.flowforge.core.model;
 
 import java.time.Duration;
@@ -15,6 +14,48 @@ public final class WorkflowExecution {
     private final Instant createdAt;
 
     private volatile WorkflowStatus status;
+    private boolean cancellationRequested;
+    private final java.util.Set<Thread> workers = new java.util.HashSet<>();
+
+    // The same monitor orders task admission, interruption, release and terminal transitions.
+    public synchronized boolean requestCancellation() {
+        if (isTerminal()) return false;
+        if (!cancellationRequested) {
+            cancellationRequested = true;
+            workers.forEach(Thread::interrupt);
+        }
+        return true;
+    }
+
+    public synchronized boolean isCancellationRequested() {
+        return cancellationRequested;
+    }
+
+    public synchronized boolean enterTask() {
+        requireStatus(WorkflowStatus.RUNNING);
+        if (cancellationRequested) return false;
+        if (!workers.add(Thread.currentThread())) throw new IllegalStateException("Nested task");
+        return true;
+    }
+
+    public synchronized void leaveTask() {
+        if (!workers.remove(Thread.currentThread())) throw new IllegalStateException("Unknown worker");
+        // Do not transfer a cancellation interrupt to persistence or the next job.
+        if (cancellationRequested) Thread.interrupted();
+    }
+
+    public synchronized void finishCancellation() {
+        if (!cancellationRequested || isTerminal() || !workers.isEmpty()
+                || taskExecutions.stream().anyMatch(t -> t.getStatus() == TaskStatus.RUNNING)) {
+            throw new IllegalStateException("Cannot finalize cancellation");
+        }
+        taskExecutions.stream().filter(t -> t.getStatus() == TaskStatus.PENDING)
+                .forEach(TaskExecution::skip);
+        completedAt = Instant.now();
+        errorMessage = "Cancelled by request";
+        status = WorkflowStatus.CANCELLED;
+    }
+
     private Instant startedAt;
     private Instant completedAt;
     private String errorMessage;
@@ -116,7 +157,7 @@ public final class WorkflowExecution {
         }
     }
 
-	public synchronized void start() {
+        public synchronized void start() {
         requireStatus(WorkflowStatus.PENDING);
 
         startedAt = Instant.now();
@@ -124,6 +165,10 @@ public final class WorkflowExecution {
     }
 
     public synchronized void complete() {
+        if (cancellationRequested && status == WorkflowStatus.RUNNING) {
+            finishCancellation();
+            return;
+        }
         requireStatus(WorkflowStatus.RUNNING);
 
         boolean allCompleted =
@@ -143,6 +188,10 @@ public final class WorkflowExecution {
     }
 
     public synchronized void fail(String errorMessage) {
+        if (cancellationRequested && status == WorkflowStatus.RUNNING) {
+            finishCancellation();
+            return;
+        }
         requireStatus(WorkflowStatus.RUNNING);
 
         Objects.requireNonNull(errorMessage);
@@ -221,7 +270,7 @@ public final class WorkflowExecution {
         return completedAt;
     }
 
-	public synchronized String getErrorMessage() {
+        public synchronized String getErrorMessage() {
         return errorMessage;
     }
     public synchronized boolean tryStart() {

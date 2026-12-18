@@ -102,6 +102,51 @@ public final class WorkflowQueue implements AutoCloseable {
         return entry == null ? Optional.empty() : Optional.of(entry.execution().snapshot());
     }
 
+    public enum Cancellation { SAVED, REQUESTED, INACTIVE }
+
+    /** Reserve a waiting slot during commit. A failed save restores the original pending run. */
+    public Cancellation cancel(UUID id, java.util.function.Consumer<WorkflowExecution> save) {
+        Objects.requireNonNull(id);
+        Objects.requireNonNull(save);
+        Entry queued;
+        Entry running;
+        lock.lock();
+        try {
+            queued = waiting.remove(id);
+            if (queued != null) saving.add(id);
+            running = active.get(id);
+        } finally {
+            lock.unlock();
+        }
+        if (queued == null) {
+            return running != null && running.execution().requestCancellation()
+                    ? Cancellation.REQUESTED : Cancellation.INACTIVE;
+        }
+        boolean committed = false;
+        try {
+            var state = queued.execution().snapshot();
+            var tasks = state.tasks().stream().map(t -> io.flowforge.core.model.TaskExecution.restore(
+                    t.executionId(), t.definition(), t.createdAt(), t.status(), t.startedAt(),
+                    t.completedAt(), t.result(), t.errorMessage(), t.attempts())).toList();
+            var copy = WorkflowExecution.restore(id, state.definition(), tasks, state.createdAt(),
+                    state.status(), state.startedAt(), state.completedAt(), state.errorMessage());
+            copy.requestCancellation();
+            copy.finishCancellation();
+            save.accept(copy);
+            committed = true;
+            return Cancellation.SAVED;
+        } finally {
+            lock.lock();
+            try {
+                saving.remove(id);
+                if (!committed) waiting.putFirst(id, queued);
+                available.signalAll();
+            } finally {
+                lock.unlock();
+            }
+        }
+    }
+
     public int reservations() {
         lock.lock();
         try {

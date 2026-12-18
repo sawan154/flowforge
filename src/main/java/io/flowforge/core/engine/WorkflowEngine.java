@@ -118,7 +118,16 @@ public final class WorkflowEngine {
         for (TaskExecution task
                 : workflow.getTaskExecutions()) {
 
-            boolean successful = executeTask(task);
+            if (!workflow.enterTask()) {
+                workflow.finishCancellation();
+                return;
+            }
+            boolean successful;
+            try {
+                successful = executeTask(task);
+            } finally {
+                workflow.leaveTask();
+            }
 
             if (!successful) {
 
@@ -191,7 +200,16 @@ public final class WorkflowEngine {
                 continue;
             }
 
-            boolean successful = executeTask(task);
+            if (!workflow.enterTask()) {
+                workflow.finishCancellation();
+                return;
+            }
+            boolean successful;
+            try {
+                successful = executeTask(task);
+            } finally {
+                workflow.leaveTask();
+            }
 
             if (!successful) {
 

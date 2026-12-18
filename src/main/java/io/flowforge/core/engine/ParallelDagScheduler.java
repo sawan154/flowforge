@@ -160,7 +160,11 @@ public final class ParallelDagScheduler {
 
             while (processedTasks < graph.getVertexCount()) {
 
-                while (!readyQueue.isEmpty()
+                if (workflow.isCancellationRequested() && runningTasks == 0) {
+                    workflow.finishCancellation();
+                    return workflow;
+                }
+                while (!workflow.isCancellationRequested() && !readyQueue.isEmpty()
                         && runningTasks < maxConcurrency) {
 
                     String taskId
@@ -191,7 +195,15 @@ public final class ParallelDagScheduler {
                     FutureTask<String> future
                             = new FutureTask<>(() -> {
 
-                                executeTask(task);
+                                if (workflow.enterTask()) {
+                                    try {
+                                        executeTask(task);
+                                    } finally {
+                                        workflow.leaveTask();
+                                    }
+                                } else {
+                                    task.skip();
+                                }
 
                                 return taskId;
                             });
@@ -218,6 +230,10 @@ public final class ParallelDagScheduler {
                 }
 
                 if (runningTasks == 0) {
+                    if (workflow.isCancellationRequested()) {
+                        workflow.finishCancellation();
+                        return workflow;
+                    }
 
                     if (processedTasks
                             == graph.getVertexCount()) {
