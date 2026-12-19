@@ -11,6 +11,9 @@ import java.util.UUID;
 
 @Service
 public class AsyncWorkflowService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.flowforge.service.DurableDispatch durable;
+
     private final WorkflowService workflows;
     private final ExecutionStrategySelector selector;
     private final WorkflowQueue queue;
@@ -36,7 +39,10 @@ public class AsyncWorkflowService {
         var definition = workflows.getWorkflow(workflowId);
         var resolved = selector.select(definition, requestedMode);
         var execution = new WorkflowExecution(definition);
-        var admission = queue.offerAfterSave(execution, resolved, () -> executions.save(execution));
+        var admission = queue.offerAfterSave(execution, resolved, () -> {
+            if (durable == null) executions.save(execution);
+            else durable.submit(execution, resolved);
+        });
         return new Submission(execution.getExecutionId(), resolved, admission);
     }
 }

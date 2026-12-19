@@ -12,6 +12,9 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/executions")
 public final class WorkflowCancellationController {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.flowforge.service.DurableDispatch durable;
+
     public record Receipt(UUID executionId, String outcome) {}
 
     private final WorkflowQueue queue;
@@ -27,7 +30,10 @@ public final class WorkflowCancellationController {
 
     @PostMapping("/{id}/cancel")
     public ResponseEntity<Receipt> cancel(@PathVariable("id") UUID id) {
-        return switch (queue.cancel(id, run -> executions.save(run))) {
+        return switch (queue.cancel(id, run -> {
+            if (durable == null) executions.save(run);
+            else durable.cancelWaiting(run);
+        })) {
             case SAVED -> ResponseEntity.ok(new Receipt(id, "CANCELLED"));
             case REQUESTED -> ResponseEntity.accepted().body(new Receipt(id, "CANCELLATION_REQUESTED"));
             case INACTIVE -> {

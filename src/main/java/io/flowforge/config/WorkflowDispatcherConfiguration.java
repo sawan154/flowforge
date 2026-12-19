@@ -14,6 +14,9 @@ import java.time.Duration;
 
 @Configuration(proxyBeanMethods = false)
 public class WorkflowDispatcherConfiguration {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.flowforge.service.DurableDispatch durable;
+
     @Bean
     public WorkflowQueue workflowQueue(@Value("${flowforge.async.queue-capacity:100}") int capacity) {
         return new WorkflowQueue(capacity);
@@ -28,6 +31,9 @@ public class WorkflowDispatcherConfiguration {
         return new WorkflowDispatcher(queue, workers, Duration.ofMillis(drainMs), entry -> {
             var run = entry.execution();
             var mode = selector.select(run.getDefinition(), entry.mode());
+            if (durable != null && !durable.claim(run.getExecutionId(), mode)) {
+                throw new IllegalStateException("Could not claim execution " + run.getExecutionId());
+            }
             switch (mode) {
                 case SEQUENTIAL -> sequential.executePending(run);
                 case PARALLEL -> parallel.executePending(run);
