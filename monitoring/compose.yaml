@@ -1,0 +1,41 @@
+name: flowforge-monitoring
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: monitoring/Dockerfile
+    ports: ["127.0.0.1:18080:8080"]
+    environment:
+      SPRING_PROFILES_ACTIVE: default,observability
+      SPRING_DOCKER_COMPOSE_ENABLED: "false"
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: "8080"
+      MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
+      MANAGEMENT_SERVER_PORT: "9091"
+      FLOWFORGE_DELAY_MS: "250"
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - samples:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+      - --storage.tsdb.retention.size=256MB
+  grafana:
+    image: grafana/grafana:12.3.1
+    entrypoint: ["/bin/sh", "-ec", "export GF_SECURITY_ADMIN_PASSWORD=$$(cat /proc/sys/kernel/random/uuid) && exec /run.sh"]
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/flowforge/overview.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/flowforge:ro
+volumes:
+  samples: {}
