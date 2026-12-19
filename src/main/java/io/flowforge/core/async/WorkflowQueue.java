@@ -147,6 +147,16 @@ public final class WorkflowQueue implements AutoCloseable {
         }
     }
 
+    /** Slots available for new admissions, accounting for in-flight persistence. */
+    public int availableSlots() {
+        lock.lock();
+        try {
+            return closed ? 0 : capacity - waiting.size() - saving.size();
+        } finally {
+            lock.unlock();
+        }
+    }
+
     public int reservations() {
         lock.lock();
         try {
