@@ -41,7 +41,8 @@ public class WorkflowDispatcherConfiguration {
             }
             // Both normal success and task-level failure return a terminal execution.
             // A failed save must never trigger a second execution of side effects.
-            executions.save(run);
+            if (durable == null || !durable.leased()) executions.save(run);
+            else durable.finish(run);
         });
     }
 }

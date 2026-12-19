@@ -28,9 +28,29 @@ public class PendingRecovery {
         this.queue = queue;
     }
 
-    // Single application instance. Only a backlog that exceeds available capacity needs polling.
+
     @EventListener(ApplicationReadyEvent.class)
     public synchronized void start() {
+        if (store.leased()) {
+            if (worker != null) return;
+            worker = Thread.ofVirtual().name("flowforge-lease-recovery").start(() -> {
+                while (!Thread.currentThread().isInterrupted()) {
+                    try {
+                        store.reapExpired();
+                        if (reconcileInterrupted) store.interruptPreviousBatch();
+                        recoverBatch();
+                    } catch (RuntimeException failure) {
+                        LOG.log(System.Logger.Level.WARNING, "Recovery sweep will retry", failure);
+                    }
+                    try {
+                        Thread.sleep(2000);
+                    } catch (InterruptedException stop) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            });
+            return;
+        }
         if (reconcileInterrupted) {
             int count;
             do {

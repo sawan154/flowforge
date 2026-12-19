@@ -28,11 +28,62 @@ public class DurableDispatch {
         this.tx = new TransactionTemplate(transactions);
     }
 
+    private WorkerLease lease;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void configureLeases(
+            @org.springframework.beans.factory.annotation.Value("${flowforge.async.leases-enabled:false}") boolean enabled,
+            @org.springframework.beans.factory.annotation.Value("${flowforge.async.lease-seconds:30}") int ttl) {
+        if (enabled) {
+            if (lease != null) throw new IllegalStateException("Already started");
+            lease = new WorkerLease(jdbc, boot, ttl);
+            lease.start();
+        }
+    }
+
+    @jakarta.annotation.PreDestroy
+    public void stopLease() {
+        if (lease != null) lease.close();
+    }
+
+    public boolean leased() { return lease != null; }
+
+    public void reapExpired() {
+        if (leased()) lease.revokeExpired();
+    }
+
+    private void fence() {
+        if (leased()) lease.requireCurrent();
+    }
+
+    // In lease mode, records without a registered owner require an explicit offline migration.
+    private String eligibility() {
+        return leased() ? " AND EXISTS (SELECT 1 FROM flowforge_worker_leases l "
+                + "WHERE l.worker_id = workflow_executions.async_owner AND l.revoked) "
+                : " AND NOT EXISTS (SELECT 1 FROM flowforge_worker_leases l "
+                + "WHERE l.worker_id = workflow_executions.async_owner) ";
+    }
+
+    public void finish(WorkflowExecution run) {
+        if (!run.isTerminal()) throw new IllegalArgumentException("Expected terminal execution");
+        tx.executeWithoutResult(ignored -> {
+            fence();
+            var locked = jdbc.queryForList("""
+                    SELECT execution_id FROM workflow_executions
+                    WHERE execution_id = ? AND async_owner = ? AND status = 'RUNNING'
+                    FOR UPDATE
+                    """, UUID.class, run.getExecutionId(), boot);
+            requireOne(locked.size());
+            executions.save(run);
+        });
+    }
+
     public void submit(WorkflowExecution run, ExecutionMode mode) {
         if (mode != ExecutionMode.SEQUENTIAL && mode != ExecutionMode.PARALLEL) {
             throw new IllegalArgumentException("Resolve execution mode before saving");
         }
         tx.executeWithoutResult(ignored -> {
+            fence();
             executions.save(run);
             requireOne(jdbc.update("""
                     UPDATE workflow_executions SET async_mode = ?, async_owner = ?
@@ -43,15 +94,19 @@ public class DurableDispatch {
 
     // Compare and set before invoking user code. Never replay a claimed execution.
     public boolean claim(UUID id, ExecutionMode mode) {
-        return Boolean.TRUE.equals(tx.execute(ignored -> jdbc.update("""
+        return Boolean.TRUE.equals(tx.execute(ignored -> {
+            fence();
+            return jdbc.update("""
                 UPDATE workflow_executions SET status = 'RUNNING', started_at = clock_timestamp()
                 WHERE execution_id = ? AND async_owner = ? AND async_mode = ?
                   AND status = 'PENDING' AND started_at IS NULL AND completed_at IS NULL
-                """, id, boot, mode.name()) == 1));
+                """, id, boot, mode.name()) == 1;
+        }));
     }
 
     public void cancelWaiting(WorkflowExecution cancelled) {
         tx.executeWithoutResult(ignored -> {
+            fence();
             requireOne(jdbc.update("""
                     UPDATE workflow_executions SET status = 'CANCELLED'
                     WHERE execution_id = ? AND async_owner = ? AND status = 'PENDING'
@@ -66,17 +121,19 @@ public class DurableDispatch {
                 SELECT execution_id, async_mode, async_owner FROM workflow_executions
                 WHERE status = 'PENDING' AND async_mode IS NOT NULL AND async_owner <> ?
                   AND started_at IS NULL AND completed_at IS NULL
-                ORDER BY created_at, execution_id LIMIT 32
-                """, (rs, row) -> new Candidate(rs.getObject(1, UUID.class),
+                """ + eligibility() + " ORDER BY created_at, execution_id LIMIT 32", (rs, row) -> new Candidate(rs.getObject(1, UUID.class),
                 ExecutionMode.valueOf(rs.getString(2)), rs.getObject(3, UUID.class)), boot);
     }
 
     public void adopt(Candidate item) {
-        tx.executeWithoutResult(ignored -> requireOne(jdbc.update("""
+        tx.executeWithoutResult(ignored -> {
+            fence();
+            requireOne(jdbc.update("""
                 UPDATE workflow_executions SET async_owner = ?
                 WHERE execution_id = ? AND async_owner = ? AND async_mode = ?
                   AND status = 'PENDING' AND started_at IS NULL AND completed_at IS NULL
-                """, boot, item.id(), item.owner(), item.mode().name())));
+                """ + eligibility(), boot, item.id(), item.owner(), item.mode().name()));
+        });
     }
 
     public static final String INTERRUPTED =
@@ -84,17 +141,17 @@ public class DurableDispatch {
             + "Task effects are unknown. Check external systems before retrying.";
 
     /**
-     * Single-instance recovery only. A different boot ID is not proof of death in a cluster.
+     * Lease mode only reconciles revoked owners.
      * Never retry partially executed work. Preserve terminal tasks, results and attempt history.
      */
     public int interruptPreviousBatch() {
         return java.util.Objects.requireNonNull(tx.execute(ignored -> {
+            fence();
             var ids = jdbc.query("""
                     SELECT execution_id FROM workflow_executions
                     WHERE status = 'RUNNING' AND async_mode IS NOT NULL AND async_owner <> ?
                       AND started_at IS NOT NULL AND completed_at IS NULL
-                    ORDER BY started_at, execution_id LIMIT 32 FOR UPDATE
-                    """, (rs, row) -> rs.getObject(1, UUID.class), boot);
+                    """ + eligibility() + " ORDER BY started_at, execution_id LIMIT 32 FOR UPDATE SKIP LOCKED", (rs, row) -> rs.getObject(1, UUID.class), boot);
             for (UUID id : ids) {
                 requireOne(jdbc.update("""
                         UPDATE workflow_executions
