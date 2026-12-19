@@ -79,6 +79,43 @@ public class DurableDispatch {
                 """, boot, item.id(), item.owner(), item.mode().name())));
     }
 
+    public static final String INTERRUPTED =
+            "INTERRUPTED_ON_RESTART - Previous process stopped before saving the final result. "
+            + "Task effects are unknown. Check external systems before retrying.";
+
+    /**
+     * Single-instance recovery only. A different boot ID is not proof of death in a cluster.
+     * Never retry partially executed work. Preserve terminal tasks, results and attempt history.
+     */
+    public int interruptPreviousBatch() {
+        return java.util.Objects.requireNonNull(tx.execute(ignored -> {
+            var ids = jdbc.query("""
+                    SELECT execution_id FROM workflow_executions
+                    WHERE status = 'RUNNING' AND async_mode IS NOT NULL AND async_owner <> ?
+                      AND started_at IS NOT NULL AND completed_at IS NULL
+                    ORDER BY started_at, execution_id LIMIT 32 FOR UPDATE
+                    """, (rs, row) -> rs.getObject(1, UUID.class), boot);
+            for (UUID id : ids) {
+                requireOne(jdbc.update("""
+                        UPDATE workflow_executions
+                        SET status = 'FAILED', error_message = ?,
+                            completed_at = GREATEST(clock_timestamp(), started_at)
+                        WHERE execution_id = ? AND async_owner <> ? AND status = 'RUNNING'
+                          AND completed_at IS NULL
+                        """, INTERRUPTED, id, boot));
+                // PENDING is the last durable state, even when a task already performed a side effect.
+                jdbc.update("""
+                        UPDATE task_executions
+                        SET status = 'FAILED', error_message = ?,
+                            completed_at = (SELECT completed_at FROM workflow_executions WHERE execution_id = ?)
+                        WHERE workflow_execution_id = ? AND status IN ('PENDING', 'RUNNING')
+                          AND completed_at IS NULL
+                        """, INTERRUPTED, id, id);
+            }
+            return ids.size();
+        }));
+    }
+
     private static void requireOne(int changed) {
         if (changed != 1) throw new IllegalStateException("Async execution no longer available");
     }

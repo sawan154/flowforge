@@ -19,6 +19,9 @@ public class PendingRecovery {
     private final WorkflowQueue queue;
     private Thread worker;
 
+    @org.springframework.beans.factory.annotation.Value("${flowforge.async.reconcile-interrupted:false}")
+    private boolean reconcileInterrupted;
+
     public PendingRecovery(DurableDispatch store, ExecutionRepository executions, WorkflowQueue queue) {
         this.store = store;
         this.executions = executions;
@@ -28,6 +31,16 @@ public class PendingRecovery {
     // Single application instance. Only a backlog that exceeds available capacity needs polling.
     @EventListener(ApplicationReadyEvent.class)
     public synchronized void start() {
+        if (reconcileInterrupted) {
+            int count;
+            do {
+                count = store.interruptPreviousBatch();
+                if (count > 0) {
+                    LOG.log(System.Logger.Level.WARNING,
+                            "Marked " + count + " interrupted workflows FAILED without replay");
+                }
+            } while (count == 32);
+        }
         if (worker == null && recoverBatch()) {
             worker = Thread.ofVirtual().name("flowforge-recovery").start(() -> {
                 try {
