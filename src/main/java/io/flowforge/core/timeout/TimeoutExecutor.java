@@ -1,5 +1,9 @@
 package io.flowforge.core.timeout;
 
+import io.flowforge.core.engine.ExecutionObserver;
+
+import io.flowforge.core.exception.TaskTimeoutException;
+
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -10,9 +14,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import io.flowforge.core.exception.TaskTimeoutException;
-
 public final class TimeoutExecutor {
+
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ExecutionObserver observer;
 
     private final Semaphore permits;
 
@@ -63,58 +69,37 @@ public final class TimeoutExecutor {
             }
         }
 
-        if (!permits.tryAcquire()) {
-
-            throw new RejectedExecutionException(
-                    "Timeout executor capacity exhausted"
-            );
-        }
-
-        AtomicBoolean released = new AtomicBoolean(false);
-
+        // One guard per submission. Release before FutureTask publishes a result,
+        // or on worker exit if cancellation prevented the callable from starting.
+        AtomicBoolean released = new AtomicBoolean();
         Runnable releaseOnce = () -> {
-
             if (released.compareAndSet(false, true)) {
                 permits.release();
             }
         };
 
+        if (!permits.tryAcquire()) {
+            throw new RejectedExecutionException("Timeout executor capacity exhausted");
+        }
+
         FutureTask<T> future;
-
         try {
-
             future = new FutureTask<>(() -> {
-
                 try {
-
                     return operation.call();
-
                 } finally {
-
-                    // Release capacity before publishing the outcome.
                     releaseOnce.run();
                 }
             });
-
-            Thread.ofVirtual()
-                    .name("flowforge-timeout-worker")
-                    .start(() -> {
-
-                        try {
-
-                            future.run();
-
-                        } finally {
-
-                            // Handles cancellation before execution starts.
-                            releaseOnce.run();
-                        }
-                    });
-
+            Thread.ofVirtual().name("flowforge-timeout-worker").start(() -> {
+                try {
+                    future.run();
+                } finally {
+                    releaseOnce.run();
+                }
+            });
         } catch (RuntimeException | Error failure) {
-
             releaseOnce.run();
-
             throw failure;
         }
 
@@ -129,6 +114,7 @@ public final class TimeoutExecutor {
 
             future.cancel(true);
 
+            if (observer != null) observer.timedOut();
             throw new TaskTimeoutException(
                     policy.timeoutMs(),
                     exception

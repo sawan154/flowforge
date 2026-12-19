@@ -35,6 +35,10 @@ public final class WorkflowEngine {
     private static final Logger logger
             = LoggerFactory.getLogger(WorkflowEngine.class);
 
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ExecutionObserver observer;
+
     private final WorkflowTaskRunner taskRunner;
 
     private final WorkflowValidator validator;
@@ -82,6 +86,12 @@ public final class WorkflowEngine {
     /** Runs a previously allocated execution synchronously, preserving all execution IDs. */
     public WorkflowExecution executePending(WorkflowExecution workflow) {
         WorkflowGraph graph = PendingWorkflowClaim.validateAndStart(workflow, validator);
+        WorkflowExecution result = executeClaimed(workflow, graph);
+        if (observer != null) observer.finished(result, io.flowforge.core.model.ExecutionMode.SEQUENTIAL);
+        return result;
+    }
+
+    private WorkflowExecution executeClaimed(WorkflowExecution workflow, WorkflowGraph graph) {
         WorkflowDefinition definition = workflow.getDefinition();
 
         logger.info(

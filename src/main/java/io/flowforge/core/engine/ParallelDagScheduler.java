@@ -36,6 +36,10 @@ public final class ParallelDagScheduler {
                     ParallelDagScheduler.class
             );
 
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ExecutionObserver observer;
+
     private final WorkflowTaskRunner taskRunner;
 
     private final WorkflowValidator validator;
@@ -128,6 +132,12 @@ public final class ParallelDagScheduler {
     /** Runs a previously allocated execution synchronously, preserving all execution IDs. */
     public WorkflowExecution executePending(WorkflowExecution workflow) throws InterruptedException {
         WorkflowGraph graph = PendingWorkflowClaim.validateAndStart(workflow, validator);
+        WorkflowExecution result = executeClaimed(workflow, graph);
+        if (observer != null) observer.finished(result, io.flowforge.core.model.ExecutionMode.PARALLEL);
+        return result;
+    }
+
+    private WorkflowExecution executeClaimed(WorkflowExecution workflow, WorkflowGraph graph) throws InterruptedException {
         WorkflowDefinition definition = workflow.getDefinition();
 
         Map<String, TaskExecution> taskLookup
