@@ -1,0 +1,33 @@
+groups:
+- name: flowforge
+  interval: 5s
+  rules:
+  - alert: FlowForgeDown
+    expr: (max(up{job="flowforge"}) == 0) or absent(up{job="flowforge"})
+    labels:
+      severity: critical
+    annotations:
+      summary: No FlowForge scrape target is healthy
+    for: 10s
+  - alert: FlowForgeQueueHigh
+    expr: max(1 - flowforge_queue_available{job="flowforge"} / (flowforge_queue_capacity{job="flowforge"} > 0)) >= 0.8
+    labels:
+      severity: warning
+    annotations:
+      summary: Queue occupancy is at least 80%
+    for: 10s
+  - alert: FlowForgeFailureRate
+    expr: (sum(increase(flowforge_workflow_executions_total{job="flowforge",outcome="FAILED"}[1m])) / sum(increase(flowforge_workflow_executions_total{job="flowforge"}[1m])) > 0.2) and (sum(increase(flowforge_workflow_executions_total{job="flowforge"}[1m]))
+      >= 5)
+    labels:
+      severity: warning
+    annotations:
+      summary: Over 20% of executions failed in the last minute
+    for: 10s
+  - alert: FlowForgeSlow
+    expr: histogram_quantile(0.95, sum by (le) (rate(flowforge_workflow_duration_seconds_bucket{job="flowforge"}[1m]))) > 1
+    labels:
+      severity: warning
+    annotations:
+      summary: Estimated P95 workflow latency exceeds one second
+    for: 10s
