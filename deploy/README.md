@@ -1,0 +1,7 @@
+# FlowForge service image
+
+Run `./scripts/Verify-FlowForgeImage.ps1` from the repository root in Windows PowerShell with Docker Desktop running Linux containers and Python 3.9+ installed. This uses the Phase 10.7 verification helpers. Linux equivalent is `python3 -B scripts/verify_flowforge_image.py`. BuildKit downloads the JDK, JRE, Maven wrapper distribution and dependencies on first use. The build skips the Maven test suite. Run that separately before release.
+
+The smoke test creates a network and a fresh PostgreSQL 17 database with no database port published. Only the app's randomly assigned port is published on loopback. Temporary credentials are generated for the run. Docker administrators can inspect container environment variables. Do not use real secrets in this drill. The test removes its containers, anonymous database volume and network on normal completion or handled failure. Images and build cache remain local. No registry push occurs.
+
+Build only with `docker build -f deploy/Dockerfile -t flowforge:11.1-local .`. The image selects postgres and jwt, serves HTTP on 8080 and probes /actuator/health. Configure FLOWFORGE_JWT_SECRET (32 random bytes encoded in Base64), POSTGRES_PASSWORD, SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME, SPRING_DATASOURCE_PASSWORD, SPRING_FLYWAY_URL, SPRING_FLYWAY_USER and SPRING_FLYWAY_PASSWORD at runtime. Use a writable /tmp when running read-only. The demo uses one database role. Production deployment still needs release checks, secret management, network controls and TLS.

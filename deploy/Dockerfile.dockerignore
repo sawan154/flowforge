@@ -1,0 +1,16 @@
+**
+!mvnw
+!pom.xml
+!.mvn/
+!.mvn/wrapper/
+!.mvn/wrapper/maven-wrapper.properties
+!deploy/
+!deploy/HealthProbe.java
+!src/
+!src/main/
+!src/main/**
+**/.env*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.jks
