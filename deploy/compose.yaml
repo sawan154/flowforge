@@ -1,0 +1,107 @@
+name: flowforge-platform
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: flowforge
+      POSTGRES_DB: flowforge
+      POSTGRES_PASSWORD: ${FF_DB_KEY:?Use the platform launcher}
+    volumes:
+      - data:/var/lib/postgresql/data
+    networks: [storage]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "flowforge", "-d", "flowforge"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  app:
+    image: flowforge:11.2-local
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    command:
+      - --spring.profiles.include=stack
+      - --management.endpoints.web.exposure.include=health,prometheus
+      - --management.endpoint.prometheus.access=read-only
+      - --management.prometheus.metrics.export.enabled=true
+    environment:
+      POSTGRES_PASSWORD: ${FF_DB_KEY}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/flowforge
+      SPRING_DATASOURCE_USERNAME: flowforge
+      SPRING_DATASOURCE_PASSWORD: ${FF_DB_KEY}
+      SPRING_FLYWAY_URL: jdbc:postgresql://db:5432/flowforge
+      SPRING_FLYWAY_USER: flowforge
+      SPRING_FLYWAY_PASSWORD: ${FF_DB_KEY}
+      FLOWFORGE_JWT_SECRET: ${FF_SIGN_KEY:?Use the platform launcher}
+      FLOWFORGE_SCRAPE_KEY: ${FF_SCRAPE_KEY:?Use the platform launcher}
+    ports: ["127.0.0.1:18081:8080"]
+    networks: [storage, telemetry]
+    read_only: true
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=96m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    stop_grace_period: 50s
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    secrets: [scrape_key]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/rules:/etc/prometheus/rules:ro
+      - samples:/prometheus
+    ports: ["127.0.0.1:19090:9090"]
+    networks: [telemetry]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=3d
+      - --storage.tsdb.retention.size=256MB
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  grafana:
+    image: grafana/grafana:12.3.1
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    networks: [telemetry]
+    ports: ["127.0.0.1:13000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${FF_GRAFANA_KEY:?Use the platform launcher}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/flowforge/overview.json
+    volumes:
+      - dashboards:/var/lib/grafana
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/etc/flowforge:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+networks:
+  storage:
+    internal: true
+  telemetry: {}
+volumes:
+  data: {}
+  samples: {}
+  dashboards: {}
+secrets:
+  scrape_key:
+    environment: FF_SCRAPE_KEY
