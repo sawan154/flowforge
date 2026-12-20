@@ -1,0 +1,61 @@
+name: FlowForge CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flowforge-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Java 25 / PostgreSQL / Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      TZ: UTC
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Temurin and cache Maven dependencies
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: pom.xml
+
+      - name: Check runner and project files
+        run: |
+          docker info --format '{{.ServerVersion}}'
+          python3 -B scripts/ci_report.py --check
+          sed -i 's/\r$//' mvnw
+          sh ./mvnw --version
+
+      - name: Run Maven and Testcontainers tests
+        id: maven
+        run: sh ./mvnw -B -ntp clean verify
+
+      - name: Summarize Surefire results
+        if: ${{ !cancelled() && steps.maven.outcome != 'skipped' }}
+        run: python3 -B scripts/ci_report.py
+
+      - name: Save test summary
+        if: ${{ !cancelled() && hashFiles('target/ci/summary.md') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: flowforge-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ci/summary.md
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Build image and verify authenticated workflow against PostgreSQL
+        run: python3 -B scripts/verify_flowforge_image.py
