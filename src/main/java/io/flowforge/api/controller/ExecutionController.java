@@ -17,6 +17,9 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/executions")
 public final class ExecutionController {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.flowforge.security.account.WorkflowOwnership ownership;
+
 
     private final WorkflowService workflowService;
 
@@ -46,6 +49,7 @@ public final class ExecutionController {
     @GetMapping("/{id}")
     public WorkflowExecutionResponse getExecution(
             @PathVariable UUID id) {
+        if (ownership != null) ownership.checkExecution(id);
 
         if (queue != null) {
             var active = queue.activeSnapshot(id);

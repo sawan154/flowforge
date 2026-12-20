@@ -20,6 +20,9 @@ import java.util.UUID;
 
 @Service
 public class WorkflowService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.flowforge.security.account.WorkflowOwnership ownership;
+
 
     private final WorkflowRepository workflowRepository;
 
@@ -55,7 +58,7 @@ public class WorkflowService {
         workflowValidator.validate(workflow);
 
         boolean created
-                = workflowRepository.saveIfAbsent(workflow);
+                = ownership == null ? workflowRepository.saveIfAbsent(workflow) : ownership.create(workflow);
 
         if (!created) {
 
@@ -69,6 +72,7 @@ public class WorkflowService {
     }
 
     public WorkflowDefinition getWorkflow(String id) {
+        if (ownership != null) ownership.checkWorkflow(id);
 
         return workflowRepository.findById(id)
                 .orElseThrow(()
@@ -79,6 +83,7 @@ public class WorkflowService {
 
     public List<WorkflowDefinition> getAllWorkflows() {
 
+        if (ownership != null) return ownership.visibleWorkflows();
         return workflowRepository.findAll();
     }
 
@@ -144,6 +149,7 @@ public class WorkflowService {
 
     public WorkflowExecution getExecution(
             UUID executionId) {
+        if (ownership != null) ownership.checkExecution(executionId);
 
         return executionRepository.findById(executionId)
                 .orElseThrow(()
@@ -164,10 +170,12 @@ public class WorkflowService {
 
     public List<WorkflowExecution> getAllExecutions() {
 
+        if (ownership != null) return ownership.visibleExecutions();
         return executionRepository.findAll();
     }
 
     public void deleteWorkflow(String id) {
+        if (ownership != null) ownership.requireAdmin();
 
         if (!workflowRepository.deleteById(id)) {
 

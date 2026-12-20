@@ -13,6 +13,9 @@ import java.util.UUID;
 @RequestMapping("/api/v1/executions")
 public final class WorkflowCancellationController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.flowforge.security.account.WorkflowOwnership ownership;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private io.flowforge.service.DurableDispatch durable;
 
     public record Receipt(UUID executionId, String outcome) {}
@@ -30,6 +33,7 @@ public final class WorkflowCancellationController {
 
     @PostMapping("/{id}/cancel")
     public ResponseEntity<Receipt> cancel(@PathVariable("id") UUID id) {
+        if (ownership != null) ownership.checkExecution(id);
         return switch (queue.cancel(id, run -> {
             if (durable == null) executions.save(run);
             else durable.cancelWaiting(run);
