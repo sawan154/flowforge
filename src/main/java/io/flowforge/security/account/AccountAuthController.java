@@ -1,6 +1,7 @@
 package io.flowforge.security.account;
 
 import io.flowforge.api.dto.ApiError;
+import org.springframework.beans.factory.ObjectProvider;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.CacheControl;
@@ -21,7 +22,10 @@ import java.util.UUID;
 public class AccountAuthController {
     private final AccountAuthService auth;
 
-    public AccountAuthController(AccountAuthService auth) {
+    private final ObjectProvider<AccessTokens> tokens;
+
+    public AccountAuthController(AccountAuthService auth, ObjectProvider<AccessTokens> tokens) {
+        this.tokens = tokens;
         this.auth = auth;
     }
 
@@ -41,6 +45,13 @@ public class AccountAuthController {
             return error(HttpStatus.UNAUTHORIZED, "Invalid email or password.", request);
         }
         var user = result.get();
+        var issuer = tokens.getIfAvailable();
+        if (issuer != null) {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                    .body(Map.of("accessToken", issuer.issue(user.id()), "tokenType", "Bearer",
+                            "expiresIn", AccessTokens.LIFETIME_SECONDS,
+                            "user", new Identity(user.id(), user.email(), user.role())));
+        }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new Identity(user.id(), user.email(), user.role()));
     }
