@@ -2,7 +2,7 @@
 
 FlowForge is a **Java and Spring Boot workflow engine** that runs independent tasks in parallel, records retry history and recovers queued work after a worker failure.
 
-[Open the live console](https://flowforge-console.vercel.app/) · [Run locally](#run-locally) · [Try the API](#try-the-api) · [Check the results](#verification)
+[Open the live console](https://flowforge-console.vercel.app/) · [Architecture](docs/ARCHITECTURE.md) · [Run locally](#run-locally) · [Try the API](#try-the-api) · [Check the results](#verification)
 
 A workflow is a directed acyclic graph (DAG). Each task declares what must finish before it can start. In this example, payment, inventory and address checks can run together. Order confirmation waits for all three to succeed.
 
@@ -36,6 +36,10 @@ A task can still perform an external action before its result is saved. Use idem
 
 ## Engine and deployment
 
+![The browser loads the React console from Vercel. Vercel routes API requests to Spring Boot on Render, which uses PostgreSQL on Neon.](docs/images/hosted-system.svg)
+
+[Follow an asynchronous run](docs/ARCHITECTURE.md#asynchronous-execution) · [Trace worker recovery](docs/ARCHITECTURE.md#worker-recovery)
+
 | Component | Responsibility |
 | --- | --- |
 | [React console](frontend/src/) | Builds dependency graphs, starts runs, polls execution status and displays per-task attempt history. |
@@ -44,7 +48,7 @@ A task can still perform an external action before its result is saved. Use idem
 | [Durable dispatch](src/main/java/io/flowforge/service/DurableDispatch.java) | Persists asynchronous submissions and coordinates claims and ownership transfers in PostgreSQL. [Flyway migrations](src/main/resources/db/migration/) version the schema. |
 | [Local monitoring](deploy/PLATFORM.md) | Prometheus collects Micrometer metrics. Eleven Grafana panels show throughput, latency, queue usage, retries, timeouts and JVM activity. Four alert rules cover availability, failures, queue pressure and latency. |
 
-The hosted console runs on **Vercel**. Its [API rewrite](frontend/vercel.json) forwards `/api/v1/*` to the Spring Boot container on **Render**, which uses **Neon PostgreSQL**. The failover drill runs separately against a temporary PostgreSQL database.
+The [Vercel rewrite](frontend/vercel.json) keeps API calls on the console’s origin. The monitoring stack and the two-worker failover drill run locally, each with its own database.
 
 ## Run locally
 

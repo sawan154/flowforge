@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="430" viewBox="0 0 1060 430" role="img" aria-labelledby="title desc">
+<title id="title">Hosted FlowForge deployment</title>
+<desc id="desc">The browser requests the React console from Vercel. Vercel forwards API requests to the Spring Boot service on Render. The service reads and writes PostgreSQL on Neon.</desc>
+<defs>
+<marker id="arr" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L8 4 0 8 1.7 4Z" fill="#7656d6"/></marker>
+<pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1" fill="#dfe1f0"/></pattern>
+</defs>
+<g font-family="Inter, Arial, sans-serif">
+<rect x="1" y="1" width="1058" height="428" rx="18" fill="#f7f8fe" stroke="#dde1ef"/>
+<rect x="2" y="2" width="1056" height="426" rx="18" fill="url(#dots)" stroke="none"/>
+<rect x="30" y="31" width="360" height="130" rx="14" fill="#e6eaf6" stroke="none"/>
+<rect x="30" y="28" width="360" height="130" rx="14" fill="white" stroke="#d7dcea"/>
+<rect x="48" y="45" width="44" height="44" rx="12" fill="#f0ecff" stroke="none"/>
+<g transform="translate(56 53)" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 6 Q2 3 5 3 H23 Q26 3 26 6 V22 Q26 25 23 25 H5 Q2 25 2 22Z M2 10 H26 M7 6.5 h.5 M12 6.5 h.5" fill="none" stroke="#6243ce" stroke-width="2.2"/>
+</g>
+<text x="108" y="57" fill="#6243ce" text-anchor="start" font-size="15" font-weight="700" letter-spacing="1">BROWSER</text>
+<text x="108" y="85" fill="#192039" text-anchor="start" font-size="24" font-weight="700" letter-spacing="0">React console</text>
+<text x="49" y="117" fill="#485570" text-anchor="start" font-size="18" font-weight="400" letter-spacing="0">Build a graph and submit a run</text>
+<text x="49" y="141" fill="#485570" text-anchor="start" font-size="18" font-weight="400" letter-spacing="0">Poll for status and task attempts</text>
+<rect x="670" y="31" width="360" height="130" rx="14" fill="#e6eaf6" stroke="none"/>
+<rect x="670" y="28" width="360" height="130" rx="14" fill="white" stroke="#d7dcea"/>
+<rect x="688" y="45" width="44" height="44" rx="12" fill="#e9f2ff" stroke="none"/>
+<g transform="translate(696 53)" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 9 H25 L20 4 M25 19 H3 L8 24" fill="none" stroke="#205ca6" stroke-width="2.2"/>
+</g>
+<text x="748" y="57" fill="#205ca6" text-anchor="start" font-size="15" font-weight="700" letter-spacing="1">VERCEL</text>
+<text x="748" y="85" fill="#192039" text-anchor="start" font-size="24" font-weight="700" letter-spacing="0">Frontend hosting</text>
+<text x="689" y="117" fill="#485570" text-anchor="start" font-size="18" font-weight="400" letter-spacing="0">Serve the Vite build</text>
+<text x="689" y="141" fill="#485570" text-anchor="start" font-size="18" font-weight="400" letter-spacing="0">Forward same-origin API requests</text>
+<rect x="670" y="275" width="360" height="130" rx="14" fill="#e6eaf6" stroke="none"/>
+<rect x="670" y="272" width="360" height="130" rx="14" fill="white" stroke="#d7dcea"/>
+<rect x="688" y="289" width="44" height="44" rx="12" fill="#f0ecff" stroke="none"/>
+<g transform="translate(696 297)" stroke-linecap="round" stroke-linejoin="round">
+<path d="M5 3 H23 Q25 3 25 5 V10 Q25 12 23 12 H5 Q3 12 3 10 V5 Q3 3 5 3Z M5 16 H23 Q25 16 25 18 V23 Q25 25 23 25 H5 Q3 25 3 23 V18 Q3 16 5 16Z M8 7.5h1 M8 20.5h1" fill="none" stroke="#6243ce" stroke-width="2.2"/>
+</g>
+<text x="748" y="301" fill="#6243ce" text-anchor="start" font-size="15" font-weight="700" letter-spacing="1">RENDER</text>
+<text x="748" y="329" fill="#192039" text-anchor="start" font-size="24" font-weight="700" letter-spacing="0">Spring Boot API</text>
+<text x="689" y="361" fill="#485570" text-anchor="start" font-size="18" font-weight="400" letter-spacing="0">Check identity and ownership</text>
+<text x="689" y="385" fill="#485570" text-anchor="start" font-size="18" font-weight="400" letter-spacing="0">Schedule tasks and save results</text>
+<rect x="30" y="275" width="360" height="130" rx="14" fill="#e6eaf6" stroke="none"/>
+<rect x="30" y="272" width="360" height="130" rx="14" fill="white" stroke="#d7dcea"/>
+<rect x="48" y="289" width="44" height="44" rx="12" fill="#def7ef" stroke="none"/>
+<g transform="translate(56 297)" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 7 C3 0 25 0 25 7 C25 14 3 14 3 7 V21 C3 28 25 28 25 21 V7 M3 14 C3 21 25 21 25 14" fill="none" stroke="#007563" stroke-width="2.2"/>
+</g>
+<text x="108" y="301" fill="#007563" text-anchor="start" font-size="15" font-weight="700" letter-spacing="1">NEON</text>
+<text x="108" y="329" fill="#192039" text-anchor="start" font-size="24" font-weight="700" letter-spacing="0">PostgreSQL</text>
+<text x="49" y="361" fill="#485570" text-anchor="start" font-size="18" font-weight="400" letter-spacing="0">Accounts, ownership and definitions</text>
+<text x="49" y="385" fill="#485570" text-anchor="start" font-size="18" font-weight="400" letter-spacing="0">Executions and attempt history</text>
+<path d="M396 93 H664" fill="none" stroke="#7656d6" stroke-width="2.5" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<text x="530" y="76" fill="#6243ce" text-anchor="middle" font-size="18" font-weight="700" letter-spacing="0">HTTPS</text>
+<text x="530" y="123" fill="#485570" text-anchor="middle" font-size="17" font-weight="400" letter-spacing="0">UI assets and API calls</text>
+<path d="M850 164 V266" fill="none" stroke="#7656d6" stroke-width="2.5" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<text x="829" y="209" fill="#6243ce" text-anchor="end" font-size="18" font-weight="700" letter-spacing="0">HTTPS</text>
+<text x="829" y="234" fill="#485570" text-anchor="end" font-size="18" font-weight="500" letter-spacing="0">/api/v1/*</text>
+<path d="M664 337 H396" fill="none" stroke="#7656d6" stroke-width="2.5" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<text x="530" y="321" fill="#6243ce" text-anchor="middle" font-size="18" font-weight="700" letter-spacing="0">JDBC</text>
+<text x="530" y="366" fill="#485570" text-anchor="middle" font-size="17" font-weight="400" letter-spacing="0">Queries and updates</text>
+</g>
+</svg>
