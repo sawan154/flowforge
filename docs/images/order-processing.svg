@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="318" viewBox="0 0 1060 318" role="img" aria-labelledby="title desc">
+  <title id="title">Order processing in parallel</title>
+  <desc id="desc">A receives an order. B, C and D run independently after A. E waits for all three checks to succeed.</desc>
+  <defs>
+    <pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="9" cy="9" r="1" fill="#dcdff0"/>
+    </pattern>
+    <marker id="tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0 0 6 3 0 6Z" fill="#8266df"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1058" height="316" rx="20" fill="#f7f8ff" stroke="#dedff1"/>
+  <rect x="1" y="1" width="1058" height="316" rx="20" fill="url(#grid)"/>
+  <g font-family="Inter, Arial, sans-serif" font-size="14" font-weight="bold" fill="#575d78" text-anchor="middle" letter-spacing="2">
+    <text x="158" y="37">01   /   START</text>
+    <text x="530" y="37">02   /   PARALLEL CHECKS</text>
+    <text x="902" y="37">03   /   JOIN</text>
+  </g>
+  <g stroke="#8266df" stroke-width="2.5" fill="none" marker-end="url(#tip)">
+    <path d="M280 174 H386"/>
+    <path d="M280 174 C355 174 315 91 386 91"/>
+    <path d="M280 174 C355 174 315 257 386 257"/>
+    <path d="M670 91 C738 91 705 174 774 174"/>
+    <path d="M670 257 C738 257 705 174 774 174"/>
+    <path d="M670 174 H774"/>
+  </g>
+  <g font-family="Inter, Arial, sans-serif" font-size="19" font-weight="600" fill="#191f3b">
+    <g transform="translate(36 142)">
+      <rect y="3" width="244" height="64" rx="13" fill="#e9eaf5"/>
+      <rect width="244" height="64" rx="13" fill="white" stroke="#d8daeb"/>
+      <rect x="14" y="13" width="38" height="38" rx="10" fill="#f0ecff"/>
+      <text x="33" y="39" text-anchor="middle" fill="#6043ce">A</text>
+      <text x="66" y="39">Receive order</text>
+    </g>
+    <g transform="translate(390 59)">
+      <rect y="3" width="280" height="64" rx="13" fill="#e9eaf5"/>
+      <rect width="280" height="64" rx="13" fill="white" stroke="#d8daeb"/>
+      <rect x="14" y="13" width="38" height="38" rx="10" fill="#e7f1ff"/>
+      <text x="33" y="39" text-anchor="middle" fill="#265cb8">B</text>
+      <text x="66" y="39">Validate payment</text>
+    </g>
+    <g transform="translate(390 142)">
+      <rect y="3" width="280" height="64" rx="13" fill="#e9eaf5"/>
+      <rect width="280" height="64" rx="13" fill="white" stroke="#d8daeb"/>
+      <rect x="14" y="13" width="38" height="38" rx="10" fill="#fff1d9"/>
+      <text x="33" y="39" text-anchor="middle" fill="#a5560d">C</text>
+      <text x="66" y="39">Check inventory</text>
+    </g>
+    <g transform="translate(390 225)">
+      <rect y="3" width="280" height="64" rx="13" fill="#e9eaf5"/>
+      <rect width="280" height="64" rx="13" fill="white" stroke="#d8daeb"/>
+      <rect x="14" y="13" width="38" height="38" rx="10" fill="#fbe8f5"/>
+      <text x="33" y="39" text-anchor="middle" fill="#9e3c82">D</text>
+      <text x="66" y="39">Verify address</text>
+    </g>
+    <g transform="translate(780 142)">
+      <rect y="3" width="244" height="64" rx="13" fill="#e9eaf5"/>
+      <rect width="244" height="64" rx="13" fill="white" stroke="#d8daeb"/>
+      <rect x="14" y="13" width="38" height="38" rx="10" fill="#dcf8f0"/>
+      <text x="33" y="39" text-anchor="middle" fill="#077766">E</text>
+      <text x="66" y="39">Confirm order</text>
+    </g>
+  </g>
+</svg>

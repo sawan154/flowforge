@@ -1,0 +1,11 @@
+{
+  "id": "order-processing",
+  "name": "Order processing",
+  "tasks": [
+    { "id": "A", "name": "Receive order",    "type": "DELAY", "dependencies": [] },
+    { "id": "B", "name": "Validate payment", "type": "DELAY", "dependencies": ["A"] },
+    { "id": "C", "name": "Check inventory",  "type": "DELAY", "dependencies": ["A"] },
+    { "id": "D", "name": "Verify address",   "type": "DELAY", "dependencies": ["A"] },
+    { "id": "E", "name": "Confirm order",    "type": "DELAY", "dependencies": ["B", "C", "D"] }
+  ]
+}
