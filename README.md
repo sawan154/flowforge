@@ -2,13 +2,15 @@
 
 FlowForge is a **Java and Spring Boot workflow engine** that runs independent tasks in parallel, records retry history and recovers queued work after a worker failure.
 
-[Open the live console](https://flowforge-console.vercel.app/) · [Architecture](docs/ARCHITECTURE.md) · [Run locally](#run-locally) · [Try the API](#try-the-api) · [Check the results](#verification)
+[Open the live console](https://flowforge-console.vercel.app/) · [Architecture](docs/ARCHITECTURE.md) · [Benchmarks](docs/BENCHMARKS.md) · [Run locally](#run-locally) · [Try the API](#try-the-api) · [Check the results](#verification)
 
 A workflow is a directed acyclic graph (DAG). Each task declares what must finish before it can start. In this example, payment, inventory and address checks can run together. Order confirmation waits for all three to succeed.
 
 ![Order processing. Receive order branches into three independent checks that join at Confirm order.](docs/images/order-processing.svg)
 
 With enough concurrency, this [five-task example](examples/order-processing.json) takes **three delay intervals in parallel** and **five in sequence**, plus scheduling overhead. Each task simulates work with a delay. No external payment or inventory services are involved.
+
+**Measured performance.** In a separate [local scheduling benchmark](docs/BENCHMARKS.md), eight independent 250 ms delay tasks averaged **2,007.6 ms sequentially** and **505.6 ms in parallel** across 12 runs per mode. The **3.97× speedup** comes from overlapping waits. Results depend on the graph and available concurrency.
 
 ## Try it in the console
 
