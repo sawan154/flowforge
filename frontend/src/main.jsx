@@ -24,6 +24,8 @@ import {
   X,
   ArrowLeft,
   LogOut,
+  Eye,
+  EyeOff,
   RefreshCw,
   ChevronRight,
   CircleStop,
@@ -553,10 +555,13 @@ function Editor({ save, busy }) {
 }
 function Login({ enter }) {
   const [signup, toggle] = state(false),
+    [visible, setVisible] = state(false),
     [msg, say] = state(""),
     [busy, wait] = state(false);
+  const visibilityLabel = visible ? "Hide password" : "Show password";
   async function submit(e) {
     e.preventDefault();
+    setVisible(false);
     wait(true);
     say("");
     try {
@@ -586,15 +591,32 @@ function Login({ enter }) {
           Email
           <input name="email" type="email" autoComplete="email" required />
         </label>
-        <label>
-          Password
-          <input
-            type="password"
-            name="password"
-            required
-            autoComplete={signup ? "new-password" : "current-password"}
-          />
-        </label>
+        <div>
+          <label htmlFor="account-password">Password</label>
+          <div className="password-field">
+            <input
+              id="account-password"
+              type={visible ? "text" : "password"}
+              name="password"
+              required
+              autoComplete={signup ? "new-password" : "current-password"}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+            <button
+              type="button"
+              aria-label={visibilityLabel}
+              title={visibilityLabel}
+              aria-controls="account-password"
+              disabled={busy}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setVisible((shown) => !shown)}
+            >
+              {visible ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+            </button>
+          </div>
+        </div>
         {msg && <span role="alert">{msg}</span>}
         <button className="primary" disabled={busy}>
           {signup ? "Register" : "Sign in"}
@@ -602,7 +624,9 @@ function Login({ enter }) {
         <button
           type="button"
           className="text"
+          disabled={busy}
           onClick={() => {
+            setVisible(false);
             toggle(!signup);
             say("");
           }}

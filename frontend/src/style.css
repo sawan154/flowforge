@@ -555,6 +555,31 @@ dialog article,
 .login form {
   padding: 0;
 }
+.password-field {
+  position: relative;
+}
+.password-field input {
+  padding-right: 48px;
+}
+.password-field input::-ms-reveal {
+  display: none;
+}
+.password-field button {
+  position: absolute;
+  inset: 1px 1px 1px auto;
+  width: 42px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  color: var(--gray);
+  background: transparent;
+}
+.password-field button:hover,
+.password-field button:focus-visible {
+  color: var(--purple);
+  background: #f5f3ff;
+}
 form label {
   font-size: 13px;
   font-weight: 550;
